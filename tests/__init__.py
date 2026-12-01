@@ -1,0 +1,1 @@
+"""Centigrade test suite."""

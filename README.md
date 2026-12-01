@@ -15,6 +15,7 @@ python -m centigrade.web --host 0.0.0.0 --port 5000
 ```
 
 The command prints the player, public screen, and keyed host URLs. Open the monitor at `/screen`.
+The browser pages load the Socket.IO client from the Socket.IO CDN.
 
 ## Simulator
 

@@ -5,8 +5,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "centigrade"
 version = "0.1.0"
+description = "A local-party implementation of the Centigrade game"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["Flask", "Flask-SocketIO", "simple-websocket"]
+
+[tool.setuptools.packages.find]
+include = ["centigrade*"]
+
+[tool.setuptools.package-data]
+"centigrade.web" = ["static/*.html", "static/*.css"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
