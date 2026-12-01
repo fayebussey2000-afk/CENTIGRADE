@@ -1,4 +1,6 @@
-from .coin_match import CoinMatch
-from .echo_code import EchoCode
+from .schematic_matching import SchematicMatching
+from .route_finding import RouteFinding
+from .procedure_sequencing import ProcedureSequencing
 
-REGISTRY = {EchoCode.name: EchoCode, CoinMatch.name: CoinMatch}
+REGISTRY = {game.name: game for game in
+            (SchematicMatching, RouteFinding, ProcedureSequencing)}

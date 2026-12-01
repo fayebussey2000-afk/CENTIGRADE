@@ -1,1 +1,298 @@
-<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Centigrade</title><link rel="stylesheet" href="/static/app.css"></head><body><main><section id="join"><h1>Centigrade</h1><input id="name"><button onclick="join()">Join</button></section><section id="header" hidden><h2 id="me"></h2></section><section id="selection" hidden><select id="role"><option value="engineer">Engineer</option><option value="politician">Politician</option><option value="aristocrat">Aristocrat</option></select><select id="team"><option value="red">Red</option><option value="blue">Blue</option></select><button onclick="choose()">Choose</button></section><section id="offers"><h3>Offers</h3><div></div></section><section id="role-action"><h3>Role action</h3><div></div></section><section id="ballot"><h3>Committee ballot</h3><div></div></section><section id="attempt"><h3>Attempt</h3><div></div></section><section id="roster"><h3>Roster</h3><div></div></section></main><script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script><script>const socket=io();function join(){socket.emit('join',{name:document.querySelector('#name').value,token:localStorage.cg_token})}function choose(){socket.emit('choose',{role:role.value,team:team.value})}socket.on('joined',d=>{if(d.token){localStorage.cg_token=d.token}document.querySelector('#join').hidden=true;document.querySelector('#header').hidden=false});socket.on('player_state',d=>{me.textContent=d.me.name+' • '+(d.me.team||'')+' • '+d.me.influence+' influence';header.hidden=false;if(d.phase==='selection')selection.hidden=false;else selection.hidden=true;roster.querySelector('div').innerHTML=d.roster.map(p=>'<span>'+p.name+' — '+(p.role||'unpicked')+'</span>').join('<br>');offers.querySelector('div').innerHTML=d.offers.filter(o=>o.status==='PENDING').map(o=>'<div>'+o.amount+' influence <button onclick="socket.emit(\'accept_offer\',{offer_id:'+o.id+'})">Accept</button><button onclick="socket.emit(\'decline_offer\',{offer_id:'+o.id+'})">Decline</button></div>').join('');if(d.ballot)ballot.querySelector('div').innerHTML=d.ballot.candidates.map(c=>'<button onclick="socket.emit(\'vote\',{candidate:\''+c.id+'\'})">'+c.name+'</button>').join('');else ballot.querySelector('div').innerHTML='';if(d.attempt)attempt.querySelector('div').innerHTML=d.attempt.partner+' • '+d.attempt.goal+' • '+d.attempt.status;else attempt.querySelector('div').innerHTML=''})</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Centigrade</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="player-page">
+<main class="shell player-shell">
+  <header class="topbar"><div><p class="eyebrow">Centigrade / Player</p><h1>Game room</h1></div><span id="connection" class="status-pill">Connecting</span></header>
+  <p id="error" class="notice error" role="alert" hidden></p>
+  <section id="join" class="hero join-hero">
+    <div><p class="eyebrow">Welcome to the game</p><h2>Make your mark.</h2><p class="muted">Enter the name your friends will recognize.</p></div>
+    <form id="join-form" class="join-form"><label class="field-label">Your name<input id="name" maxlength="32" autocomplete="nickname" required></label><button class="button primary" type="submit">Join game</button></form>
+  </section>
+  <div id="game" hidden>
+    <section class="hero player-hero">
+      <div><p class="eyebrow">Your status</p><h2 id="player-name"></h2><p id="phase-help" class="muted"></p></div>
+      <span id="phase-pill" class="phase-pill"></span>
+    </section>
+    <section class="stats" aria-label="Your game status">
+      <div class="stat"><span>Role</span><strong id="my-role">Unchosen</strong></div>
+      <div class="stat"><span>Secret team</span><strong id="my-team">Unchosen</strong></div>
+      <div class="stat"><span>Influence</span><strong id="my-influence">0</strong></div>
+      <div class="stat"><span>Backing</span><strong id="my-backing">0</strong></div>
+    </section>
+    <div class="player-layout">
+      <div class="main-stack">
+        <section id="selection" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Step 01</p><h2>Choose your side</h2></div></div><p class="muted">Roles are public. Your team stays private to you and the host. You may change your choice until selection closes.</p><form id="selection-form" class="form-grid"><label class="field-label">Role<select id="role"><option value="engineer">Engineer</option><option value="politician">Politician</option><option value="aristocrat">Aristocrat</option></select></label><label class="field-label">Team<select id="team"><option value="red">Red</option><option value="blue">Blue</option></select></label><button class="button primary" type="submit">Save choice</button></form></section>
+        <section id="attempt-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Engineers</p><h2>Bomb attempt</h2></div></div><div id="attempt"></div></section>
+        <section id="engineer-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Engineers</p><h2>Start an attempt</h2></div></div><p class="muted">Choose another Engineer and an objective. Your partner must accept before the puzzle begins.</p><form id="engineer-form" class="form-grid"><label class="field-label">Partner<select id="partner"></select></label><label class="field-label">Goal<select id="goal"><option value="ready">Make bomb ready</option><option value="not_ready">Make bomb not ready</option></select></label><button class="button primary" type="submit">Invite partner</button></form></section>
+        <section id="ballot-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Committee</p><h2 id="ballot-title">Seat vote</h2></div></div><p class="muted">Choose a politician for this seat. You can change your ballot while the vote is open.</p><div id="candidates" class="candidate-grid"></div><div id="backing-controls"></div></section>
+        <section id="final-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Last decision</p><h2>Final vote</h2></div></div><p class="muted">Vote for either team. Your vote is weighted by your remaining influence and backing. You can change it until the host closes voting.</p><div id="final-options" class="choice-row"></div><p id="final-choice" class="muted small"></p></section>
+        <section id="offers-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Resources</p><h2>Influence</h2></div></div><div id="offer-form-area"></div><div id="offers"></div></section>
+      </div>
+      <aside class="panel roster-panel"><div class="section-heading"><div><p class="eyebrow">Around the room</p><h2>Players</h2></div><span id="roster-count" class="muted small"></span></div><div id="roster" class="roster-list"></div></aside>
+    </div>
+  </div>
+</main>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>
+const socket = io();
+const $ = id => document.getElementById(id);
+const title = text => text ? text.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase()) : 'Unchosen';
+const add = (parent, tag, value, className) => {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (className) node.className = className;
+  parent.appendChild(node);
+  return node;
+};
+const button = (parent, label, click, className = 'button') => {
+  const node = add(parent, 'button', label, className);
+  node.type = 'button';
+  node.addEventListener('click', click);
+  return node;
+};
+const send = (event, data) => { $('error').hidden = true; socket.emit(event, data); };
+const phaseText = {
+  lobby: 'Waiting for the host to lock the roster.',
+  locked: 'The roster is locked. Selection will begin soon.',
+  selection: 'Choose a role and a secret team.',
+  open_floor: 'Work together, move influence, and vote for committee seats.',
+  final_vote: 'Cast your final weighted vote.',
+  finished: 'The game has ended. The host has the result.'
+};
+
+socket.on('connect', () => {
+  $('connection').textContent = 'Connected';
+  if (localStorage.cg_token) socket.emit('join', {name: '', token: localStorage.cg_token});
+});
+socket.on('disconnect', () => { $('connection').textContent = 'Disconnected'; });
+socket.on('error', data => { $('error').textContent = data.message || 'Action failed'; $('error').hidden = false; });
+socket.on('joined', data => {
+  if (data.token) localStorage.cg_token = data.token;
+  $('join').hidden = true;
+  $('game').hidden = false;
+});
+$('join-form').addEventListener('submit', event => {
+  event.preventDefault();
+  send('join', {name: $('name').value.trim(), token: localStorage.cg_token});
+});
+$('selection-form').addEventListener('submit', event => {
+  event.preventDefault();
+  send('choose', {role: $('role').value, team: $('team').value});
+});
+$('engineer-form').addEventListener('submit', event => {
+  event.preventDefault();
+  send('start_attempt', {partner: $('partner').value, goal: $('goal').value});
+});
+
+function renderRoster(state) {
+  const target = $('roster');
+  target.replaceChildren();
+  $('roster-count').textContent = `${state.roster.length} joined`;
+  for (const player of state.roster) {
+    const row = add(target, 'div', '', 'roster-row');
+    add(row, 'span', player.name.trim().slice(0, 1).toUpperCase(), 'avatar small-avatar');
+    const details = add(row, 'div', '', 'roster-details');
+    add(details, 'strong', player.name + (player.id === state.me.id ? ' (you)' : ''));
+    add(details, 'span', title(player.role), 'muted small');
+  }
+}
+
+let lastEngineerKey;
+function renderEngineer(state) {
+  const partners = state.roster.filter(player => player.role === 'engineer' && player.id !== state.me.id);
+  const visible = state.phase === 'open_floor' && state.me.role === 'engineer' && !state.attempt && partners.length > 0;
+  $('engineer-panel').hidden = !visible;
+  const key = partners.map(player => `${player.id}:${player.name}`).join('|');
+  if (key === lastEngineerKey) return;
+  lastEngineerKey = key;
+  const select = $('partner');
+  const previous = select.value;
+  select.replaceChildren();
+  for (const player of partners) {
+    const option = document.createElement('option');
+    option.value = player.id;
+    option.textContent = player.name;
+    select.appendChild(option);
+  }
+  if (partners.some(player => player.id === previous)) select.value = previous;
+}
+
+let lastAttempt;
+function renderAttempt(attempt) {
+  $('attempt-panel').hidden = !attempt;
+  const signature = JSON.stringify(attempt);
+  if (signature === lastAttempt) return;
+  lastAttempt = signature;
+  const target = $('attempt');
+  target.replaceChildren();
+  if (!attempt) return;
+  add(target, 'p', `${attempt.partner} · ${title(attempt.goal)} · ${title(attempt.status)}`, 'accent-line');
+  if (attempt.can_accept) button(target, 'Accept attempt', () => send('accept_attempt', {attempt_id: attempt.id}), 'button primary');
+  if (attempt.status !== 'ACTIVE' || !attempt.round_view) return;
+  const view = attempt.round_view;
+  add(target, 'p', view.objective);
+  add(target, 'p', view.submission, 'muted');
+  if (view.target) add(target, 'div', view.target, 'puzzle-clue');
+  if (view.alternatives) {
+    const list = add(target, 'ol', '', 'puzzle-list');
+    for (const option of view.alternatives) add(list, 'li', `${option.code}: ${option.description}`);
+  }
+  if (view.grid) {
+    add(target, 'p', view.legend, 'muted small');
+    add(target, 'pre', view.grid.join('\n'), 'puzzle-grid');
+  }
+  if (view.operations) add(target, 'p', `Operations: ${view.operations.join(', ')}`, 'puzzle-clue');
+  if (view.rules) {
+    const list = add(target, 'ul', '', 'puzzle-list');
+    for (const rule of view.rules) add(list, 'li', rule);
+  }
+  const form = add(target, 'form', '', 'answer-form');
+  const input = document.createElement('input');
+  input.required = true;
+  input.setAttribute('aria-label', 'Puzzle answer');
+  input.placeholder = attempt.minigame === 'schematic_matching' ? 'Answer code' : attempt.minigame === 'route_finding' ? 'Moves (UDLR)' : 'Comma-separated operations';
+  form.appendChild(input);
+  const submit = add(form, 'button', 'Submit answer', 'button primary');
+  submit.type = 'submit';
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const key = attempt.minigame === 'schematic_matching' ? 'code' : attempt.minigame === 'route_finding' ? 'moves' : 'sequence';
+    send('attempt_submit', {attempt_id: attempt.id, payload: {[key]: input.value}});
+  });
+}
+
+let lastBallot;
+function renderBallot(state) {
+  $('ballot-panel').hidden = !state.ballot;
+  const signature = JSON.stringify([state.ballot, state.me.influence]);
+  if (signature === lastBallot) return;
+  lastBallot = signature;
+  if (!state.ballot) return;
+  $('ballot-title').textContent = `Seat ${state.ballot.seat + 1} vote`;
+  const candidates = $('candidates');
+  candidates.replaceChildren();
+  for (const candidate of state.ballot.candidates) {
+    const selected = state.ballot.my_vote === candidate.id;
+    button(candidates, `${candidate.name}${selected ? ' ✓' : ''}`, () => send('vote', {candidate: candidate.id}), selected ? 'button selected' : 'button');
+  }
+  const backing = $('backing-controls');
+  backing.replaceChildren();
+  if (!state.me.influence || !state.ballot.candidates.length) return;
+  add(backing, 'p', 'Spend influence to add points to a candidate. Spent influence becomes their backing.', 'muted small');
+  const form = add(backing, 'form', '', 'form-grid compact');
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', 'Candidate to back');
+  for (const candidate of state.ballot.candidates) {
+    const option = document.createElement('option');
+    option.value = candidate.id;
+    option.textContent = candidate.name;
+    select.appendChild(option);
+  }
+  form.appendChild(select);
+  const amount = document.createElement('input');
+  amount.type = 'number'; amount.min = '1'; amount.max = String(state.me.influence); amount.value = '1';
+  amount.setAttribute('aria-label', 'Influence to spend');
+  form.appendChild(amount);
+  const submit = add(form, 'button', 'Back candidate', 'button');
+  submit.type = 'submit';
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    send('cast_influence', {candidate: select.value, amount: Number(amount.value)});
+  });
+}
+
+function renderFinal(state) {
+  $('final-panel').hidden = !state.final_vote_open;
+  if (!state.final_vote_open) return;
+  const target = $('final-options');
+  target.replaceChildren();
+  for (const team of ['red', 'blue']) {
+    const selected = state.my_final_vote === team;
+    button(target, `${title(team)}${selected ? ' ✓' : ''}`, () => send('final_vote', {team}), `button team-choice ${team}${selected ? ' selected' : ''}`);
+  }
+  $('final-choice').textContent = state.my_final_vote ? `Your current vote: ${title(state.my_final_vote)}` : 'You have not voted yet.';
+}
+
+let lastOfferForm;
+function renderOffers(state) {
+  $('offers-panel').hidden = state.phase !== 'open_floor';
+  if (state.phase !== 'open_floor') return;
+  const others = state.roster.filter(player => player.id !== state.me.id);
+  const formKey = `${state.me.influence}:${others.map(player => `${player.id}:${player.name}`).join('|')}`;
+  if (formKey !== lastOfferForm) {
+    lastOfferForm = formKey;
+    const area = $('offer-form-area');
+    area.replaceChildren();
+    if (state.me.influence > 0 && others.length) {
+      add(area, 'p', 'Offer influence to another player. They can accept or decline it.', 'muted small');
+      const form = add(area, 'form', '', 'form-grid compact');
+      const recipient = document.createElement('select');
+      recipient.setAttribute('aria-label', 'Offer recipient');
+      for (const player of others) {
+        const option = document.createElement('option');
+        option.value = player.id;
+        option.textContent = player.name;
+        recipient.appendChild(option);
+      }
+      form.appendChild(recipient);
+      const amount = document.createElement('input');
+      amount.type = 'number'; amount.min = '1'; amount.max = String(state.me.influence); amount.value = '1';
+      amount.setAttribute('aria-label', 'Influence to offer');
+      form.appendChild(amount);
+      const submit = add(form, 'button', 'Send offer', 'button');
+      submit.type = 'submit';
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        send('offer', {recipient: recipient.value, amount: Number(amount.value)});
+      });
+    }
+  }
+  const target = $('offers');
+  target.replaceChildren();
+  for (const offer of state.offers.slice().reverse()) {
+    const incoming = offer.recipient === state.me.id;
+    const other = state.roster.find(player => player.id === (incoming ? offer.sender : offer.recipient));
+    const row = add(target, 'div', '', 'offer-row');
+    add(row, 'span', `${incoming ? 'From' : 'To'} ${other?.name || 'player'} · ${offer.amount} influence`, 'offer-description');
+    add(row, 'span', title(offer.status), 'badge');
+    if (incoming && offer.status === 'PENDING') {
+      button(row, 'Accept', () => send('accept_offer', {offer_id: offer.id}), 'button small-button primary');
+      button(row, 'Decline', () => send('decline_offer', {offer_id: offer.id}), 'button small-button');
+    }
+  }
+}
+
+let lastSavedSelection;
+socket.on('player_state', state => {
+  $('join').hidden = true;
+  $('game').hidden = false;
+  $('player-name').textContent = state.me.name || 'Player';
+  $('phase-pill').textContent = title(state.phase);
+  $('phase-help').textContent = phaseText[state.phase] || '';
+  $('my-role').textContent = title(state.me.role);
+  $('my-team').textContent = title(state.me.team);
+  $('my-team').className = state.me.team || '';
+  $('my-influence').textContent = state.me.influence;
+  $('my-backing').textContent = state.me.backing;
+  $('selection').hidden = state.phase !== 'selection';
+  const savedSelection = `${state.me.role || ''}:${state.me.team || ''}`;
+  if (state.phase === 'selection' && state.me.role && savedSelection !== lastSavedSelection) {
+    $('role').value = state.me.role;
+    $('team').value = state.me.team;
+  }
+  lastSavedSelection = savedSelection;
+  renderRoster(state);
+  renderEngineer(state);
+  renderAttempt(state.attempt);
+  renderBallot(state);
+  renderFinal(state);
+  renderOffers(state);
+});
+</script>
+</body>
+</html>

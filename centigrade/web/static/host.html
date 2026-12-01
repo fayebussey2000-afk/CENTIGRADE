@@ -1,1 +1,196 @@
-<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Centigrade Host</title><link rel="stylesheet" href="/static/app.css"></head><body><main><h1>Host Console</h1><div id="controls"><button onclick="host('lock_roster')">Lock roster</button><button onclick="host('begin')">Begin</button><button onclick="host('close_selection')">Close selection</button><button onclick="host('open_seat_vote')">Open seat vote</button><button onclick="host('close_seat_vote')">Close seat vote</button><button onclick="host('end_open_floor')">End floor</button><button onclick="host('close_final_vote')">Close final</button></div><div id="players"></div><div id="result"></div></main><script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script><script>const socket=io(),key=new URLSearchParams(location.search).get('key');socket.emit('join_host',{key});function host(action){socket.emit('host',{action,key})}socket.on('host_state',d=>{players.textContent=JSON.stringify(d.players,null,2);result.textContent=d.result?JSON.stringify(d.result,null,2):''})</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Centigrade · Host</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="host-page">
+<main class="shell">
+  <header class="topbar">
+    <div><p class="eyebrow">Centigrade / Control room</p><h1>Host console</h1></div>
+    <div class="topbar-actions"><span id="connection" class="status-pill">Connecting</span><a class="quiet-link" href="/" target="_blank" rel="noopener">Player page ↗</a><a class="quiet-link" href="/screen" target="_blank" rel="noopener">Public screen ↗</a></div>
+  </header>
+  <p id="error" class="notice error" role="alert" hidden></p>
+  <section class="hero host-hero">
+    <div><p class="eyebrow">Current phase</p><h2 id="phase-title">Waiting for game</h2><p id="phase-help" class="muted">The live game state will appear here.</p></div>
+    <div id="phase-actions" class="action-stack"></div>
+  </section>
+  <section class="stats" aria-label="Game summary">
+    <div class="stat"><span>Players</span><strong id="player-count">0</strong></div>
+    <div class="stat"><span>Bomb readiness</span><strong id="readiness">0</strong></div>
+    <div class="stat"><span>Committee seats</span><strong id="seat-count">0</strong></div>
+    <div class="stat"><span>Final ballots</span><strong id="vote-count">0</strong></div>
+  </section>
+  <div class="host-grid">
+    <section class="panel roster-panel">
+      <div class="section-heading"><div><p class="eyebrow">People</p><h2>Player roster</h2></div><span id="roster-note" class="muted"></span></div>
+      <div id="players" class="player-grid"></div>
+    </section>
+    <div class="side-stack">
+      <section class="panel"><div class="section-heading"><div><p class="eyebrow">Election</p><h2>Committee</h2></div></div><div id="committee"></div></section>
+      <section class="panel"><div class="section-heading"><div><p class="eyebrow">Live log</p><h2>Recent activity</h2></div></div><div id="activity"></div></section>
+      <section id="result-panel" class="panel result-panel" hidden><p class="eyebrow">Game over</p><h2>Final result</h2><div id="result"></div></section>
+    </div>
+  </div>
+</main>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>
+const socket = io();
+const key = new URLSearchParams(location.search).get('key');
+const $ = id => document.getElementById(id);
+const phases = {
+  lobby: ['Lobby', 'Players can join. Lock the roster when everyone is here.'],
+  locked: ['Roster locked', 'Everyone is in. Begin role and team selection.'],
+  selection: ['Selection', 'Players are choosing their public roles and secret teams.'],
+  open_floor: ['Open floor', 'Engineers can attempt puzzles, influence can move, and committee seats can be filled.'],
+  final_vote: ['Final vote', 'Players are casting their weighted team votes.'],
+  finished: ['Finished', 'The three electors have been counted.']
+};
+const title = text => text ? text.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase()) : 'Unchosen';
+const add = (parent, tag, value, className) => {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (className) node.className = className;
+  parent.appendChild(node);
+  return node;
+};
+const button = (parent, label, action, primary = false) => {
+  const node = add(parent, 'button', label, primary ? 'button primary' : 'button');
+  node.type = 'button';
+  node.addEventListener('click', () => socket.emit('host', {action}));
+  return node;
+};
+const select = (parent, label, options, selected, onChange) => {
+  const wrapper = add(parent, 'label', label, 'field-label');
+  const node = document.createElement('select');
+  for (const [value, text] of options) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    if (!value) option.disabled = true;
+    node.appendChild(option);
+  }
+  node.value = selected || '';
+  node.addEventListener('change', () => onChange(node.value));
+  wrapper.appendChild(node);
+};
+const playerName = (state, id) => state.players.find(player => player.id === id)?.name || id;
+
+function renderActions(state) {
+  const target = $('phase-actions');
+  target.replaceChildren();
+  const vote = state.seat_votes.at(-1);
+  const openVote = vote && !vote.winner;
+  const eligible = state.players.some(player => player.role === 'politician' && !player.seat);
+  if (state.phase === 'lobby') button(target, 'Lock roster', 'lock_roster', true);
+  if (state.phase === 'locked') button(target, 'Begin selection', 'begin', true);
+  if (state.phase === 'selection') button(target, 'Close selection', 'close_selection', true);
+  if (state.phase === 'open_floor') {
+    if (openVote) button(target, 'Close seat vote', 'close_seat_vote', true);
+    else if (eligible && state.seats.length < state.committee_seats) button(target, 'Open seat vote', 'open_seat_vote', true);
+    if (!openVote) button(target, 'End open floor', 'end_open_floor');
+  }
+  if (state.phase === 'final_vote') button(target, 'Close final vote', 'close_final_vote', true);
+}
+
+let lastRoster;
+function renderPlayers(state) {
+  const signature = JSON.stringify(state.players);
+  if (signature === lastRoster) return;
+  lastRoster = signature;
+  const target = $('players');
+  target.replaceChildren();
+  $('roster-note').textContent = `${state.players.filter(player => player.role && player.team).length} selected`;
+  if (!state.players.length) { add(target, 'p', 'No players yet. Share the player page to invite them.', 'empty'); return; }
+  for (const player of state.players) {
+    const card = add(target, 'article', '', 'player-card');
+    const heading = add(card, 'div', '', 'player-heading');
+    add(heading, 'span', player.name.trim().slice(0, 1).toUpperCase(), 'avatar');
+    const identity = add(heading, 'div', '', 'player-identity');
+    add(identity, 'h3', player.name);
+    add(identity, 'span', player.seat ? 'Committee member' : player.id, 'muted small');
+    const badges = add(card, 'div', '', 'badges');
+    add(badges, 'span', title(player.role), 'badge');
+    add(badges, 'span', title(player.team), `badge ${player.team || ''}`);
+    const resources = add(card, 'p', '', 'resources');
+    resources.textContent = `${player.influence} influence · ${player.backing} backing`;
+    const edits = add(card, 'div', '', 'player-edits');
+    select(edits, 'Role', [['', 'Unchosen'], ['engineer', 'Engineer'], ['politician', 'Politician'], ['aristocrat', 'Aristocrat']], player.role,
+      role => socket.emit('host', {action: 'set_role', pid: player.id, role}));
+    select(edits, 'Team', [['', 'Unchosen'], ['red', 'Red'], ['blue', 'Blue']], player.team,
+      team => socket.emit('host', {action: 'reassign_player', pid: player.id, team}));
+  }
+}
+
+function renderCommittee(state) {
+  const target = $('committee');
+  target.replaceChildren();
+  if (!state.seats.length) add(target, 'p', 'No seats filled yet.', 'empty');
+  for (let i = 0; i < state.seats.length; i++) {
+    const row = add(target, 'div', '', 'list-row');
+    add(row, 'span', `Seat ${i + 1}`);
+    add(row, 'strong', playerName(state, state.seats[i]));
+  }
+  const vote = state.seat_votes.at(-1);
+  if (vote && !vote.winner) {
+    add(target, 'p', `Seat ${state.seats.length + 1} vote open`, 'accent-line');
+    const entries = Object.entries(vote.tally || {}).sort((a, b) => b[1] - a[1]);
+    if (!entries.length) add(target, 'p', 'Waiting for ballots.', 'muted');
+    for (const [id, score] of entries) {
+      const row = add(target, 'div', '', 'list-row');
+      add(row, 'span', playerName(state, id));
+      add(row, 'strong', `${score} points`);
+    }
+  }
+}
+
+function renderActivity(state) {
+  const target = $('activity');
+  target.replaceChildren();
+  const events = [
+    ...state.attempts.map(attempt => ({id: attempt.id, text: `${playerName(state, attempt.a)} + ${playerName(state, attempt.b)} · ${title(attempt.minigame)} · ${title(attempt.outcome || attempt.status)}`})),
+    ...state.offers.map(offer => ({id: offer.id, text: `${playerName(state, offer.sender)} → ${playerName(state, offer.recipient)} · ${offer.amount} influence · ${title(offer.status)}`}))
+  ].sort((a, b) => b.id - a.id).slice(0, 6);
+  if (!events.length) add(target, 'p', 'Attempts and influence offers will appear here.', 'empty');
+  for (const event of events) add(target, 'p', event.text, 'activity-line');
+}
+
+function renderResult(result) {
+  $('result-panel').hidden = !result;
+  if (!result) return;
+  const target = $('result');
+  target.replaceChildren();
+  add(target, 'div', `${title(result.winner)} wins`, `winner ${result.winner}`);
+  for (const [label, team] of [['Bomb', result.bomb], ['Committee', result.committee], ['Final vote', result.final]]) {
+    const row = add(target, 'div', '', 'list-row');
+    add(row, 'span', label);
+    add(row, 'strong', title(team));
+  }
+  add(target, 'p', `Final vote weight: Red ${result.red_weight} · Blue ${result.blue_weight}`, 'muted small');
+}
+
+let lastState;
+socket.on('connect', () => { $('connection').textContent = 'Connected'; socket.emit('join_host', {key}); });
+socket.on('disconnect', () => { $('connection').textContent = 'Disconnected'; });
+socket.on('error', data => { lastState = undefined; lastRoster = undefined; $('error').textContent = data.message || 'Action failed'; $('error').hidden = false; });
+socket.on('host_state', state => {
+  const signature = JSON.stringify(state);
+  if (signature === lastState) return;
+  lastState = signature;
+  $('error').hidden = true;
+  $('phase-title').textContent = phases[state.phase]?.[0] || title(state.phase);
+  $('phase-help').textContent = phases[state.phase]?.[1] || '';
+  $('player-count').textContent = state.players.length;
+  $('readiness').textContent = Number(state.readiness).toFixed(1);
+  $('seat-count').textContent = `${state.seats.length} / ${state.committee_seats}`;
+  $('vote-count').textContent = Object.keys(state.final_votes).length;
+  renderActions(state);
+  renderPlayers(state);
+  renderCommittee(state);
+  renderActivity(state);
+  renderResult(state.result);
+});
+</script>
+</body>
+</html>
