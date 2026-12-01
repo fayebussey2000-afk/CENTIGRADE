@@ -1,0 +1,1 @@
+*{box-sizing:border-box}body{margin:0;background:#08111f;color:#eef5ff;font-family:system-ui}main{max-width:680px;margin:auto;padding:16px}section{padding:12px;margin:10px 0;border:1px solid #263956;border-radius:12px}input,select,button{font-size:16px;padding:10px;margin:4px}button{cursor:pointer}#header{position:sticky;top:0;background:#0d1a2b}
