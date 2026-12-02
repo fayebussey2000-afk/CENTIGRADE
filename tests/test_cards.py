@@ -72,8 +72,9 @@ def test_matching_grant_pays_only_on_success_and_preserves_recipient_influence()
     attempt_id = game.start_attempt("p2", "p3", Goal.READY)
     game.accept_attempt("p3", attempt_id)
     game.play_card("p1", card_id, {"attempt_id": attempt_id, "recipient": "p2", "amount": 2})
-    game.select_category("p2", attempt_id)
+    game.lock_funding("p2", attempt_id)
     game.begin_attempt("p2", attempt_id)
+    game.begin_attempt("p3", attempt_id)
     game.finish_attempt(attempt_id, True)
     assert game.state.attempts[attempt_id].movement == 6
     assert game.state.players["p2"].influence == 2
@@ -199,8 +200,9 @@ def test_insulation_blocks_remote_timer_penalty_but_spends_card():
     game.play_card("p1", extra_time, {"attempt_id": attempt_id})
     game.play_card("p2", insulation, {"attempt_id": attempt_id})
     game.play_card("p3", interference, {"attempt_id": attempt_id})
-    game.select_category("p1", attempt_id)
+    game.lock_funding("p1", attempt_id)
     game.begin_attempt("p1", attempt_id)
+    game.begin_attempt("p2", attempt_id)
     assert game.state.attempts[attempt_id].time_limit == 75
     assert game.state.cards[interference].spent is True
 
@@ -211,8 +213,17 @@ def test_crossed_wires_reverses_base_success_and_is_revealed():
     attempt_id = game.start_attempt("p1", "p2", Goal.READY)
     game.accept_attempt("p2", attempt_id)
     game.play_card("p3", card_id, {"attempt_id": attempt_id})
-    game.select_category("p1", attempt_id)
+    game.lock_funding("p1", attempt_id)
     game.begin_attempt("p1", attempt_id)
+    game.begin_attempt("p2", attempt_id)
     game.finish_attempt(attempt_id, True)
     assert game.state.attempts[attempt_id].movement == -1
     assert public_view(game)["latest_attempt"]["revealed_cards"][0]["player"] == "P3"
+
+
+def test_overtime_cannot_start_while_another_engineer_attempt_is_open():
+    game = make_started_game([(Role.ENGINEER, Team.RED)] * 4)
+    card_id = give_card(game, "p3", "E06")
+    game.start_attempt("p1", "p2", Goal.READY)
+    with pytest.raises(RuleError, match="already in progress"):
+        game.play_card("p3", card_id, {"recipient": "p4", "goal": "ready"})

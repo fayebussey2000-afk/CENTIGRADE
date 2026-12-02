@@ -34,7 +34,23 @@ def player_view(game,pid):
     attempt=None
     for a in s.attempts.values():
         if pid in (a.a,a.b) and a.status in ("PENDING","PREPARING","SELECTED","ACTIVE"):
-            attempt={"id":a.id,"partner":s.players[a.b].name if pid==a.a else s.players[a.a].name,"goal":a.goal.value,"status":a.status,"minigame":a.minigame,"difficulty":a.difficulty,"funding":sum(a.funding.values()),"funding_available":max(0,me.influence-me.funding_committed) if me else 0,"funding_limit":game.config.funding_limit,"deadline":a.active_at+a.time_limit if a.active_at is not None else None,"can_accept":pid==a.b and a.status=="PENDING","can_cancel":a.status=="PENDING"}
+            partner_id = a.b if pid == a.a else a.a
+            attempt={
+                "id":a.id,
+                "partner":s.players[partner_id].name,
+                "goal":a.goal.value,
+                "status":a.status,
+                "minigame":a.minigame,
+                "difficulty":a.difficulty,
+                "funding":sum(a.funding.values()),
+                "funding_available":max(0,me.influence-me.funding_committed) if me else 0,
+                "funding_limit":game.config.funding_limit,
+                "deadline":a.active_at+a.time_limit if a.active_at is not None else None,
+                "can_accept":pid==a.b and a.status=="PENDING",
+                "can_cancel":a.status=="PENDING",
+                "ready":pid in a.ready,
+                "partner_ready":partner_id in a.ready,
+            }
             if a.status=="ACTIVE": attempt["round_view"]=__import__('centigrade.minigames',fromlist=['REGISTRY']).REGISTRY[a.minigame].views(a.round).get("a" if a.a==pid else "b",{})
     ballot=None
     if s.seat_votes and s.seat_votes[-1].stage != "DONE":

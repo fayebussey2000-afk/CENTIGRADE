@@ -15,5 +15,5 @@ class Config:
     attempt_timeout_s: float = 60.0
     attempt_cooldown_s: float = 0.0
     attempt_limit: int | None = 3
-    name_the_pair: bool = False
+    name_the_pair: bool = True
     tie_winner: Team = Team.BLUE

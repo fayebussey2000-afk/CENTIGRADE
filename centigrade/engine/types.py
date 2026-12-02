@@ -69,6 +69,7 @@ class Attempt:
     round: dict = field(default_factory=dict)
     active_at: Optional[float] = None
     time_limit: float = 60.0
+    ready: list = field(default_factory=list)
     difficulty: int = 1
     funding: dict = field(default_factory=dict)
     effects: list = field(default_factory=list)

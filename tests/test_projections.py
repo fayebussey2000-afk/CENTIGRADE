@@ -40,3 +40,17 @@ def test_player_sees_own_ballot_and_final_vote():
     game.close_final_vote(HOST)
     assert player_view(game, "p2")["result"]["winner"] in ("red", "blue")
     assert public_view(game)["result"]["winner"] in ("red", "blue")
+
+
+def test_public_display_names_players_in_most_recent_attempt():
+    game = make_started_game([
+        (Role.ENGINEER, Team.RED),
+        (Role.ENGINEER, Team.BLUE),
+        (Role.ENGINEER, Team.RED),
+        (Role.ENGINEER, Team.BLUE),
+    ])
+    first = game.start_attempt("p1", "p2", "ready")
+    game.decline_attempt("p2", first)
+    game.start_attempt("p3", "p4", "ready")
+
+    assert public_view(game)["latest_attempt"]["names"] == ["P3", "P4"]

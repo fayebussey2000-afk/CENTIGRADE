@@ -6,6 +6,10 @@ from centigrade.minigames import REGISTRY
 
 
 OPEN_STATUSES = ("PENDING", "PREPARING", "SELECTED", "ACTIVE")
+ATTEMPT_IN_PROGRESS_MESSAGE = (
+    "Another Engineer attempt is already in progress. "
+    "Please wait for it to finish before starting a new one."
+)
 
 
 def _experience(state, pid):
@@ -37,6 +41,8 @@ def start_attempt(self, initiator, partner, goal):
     if any(at.status in OPEN_STATUSES and (initiator in (at.a, at.b) or partner in (at.a, at.b))
            for at in self.state.attempts.values()):
         raise RuleError("An Engineer already has an open attempt")
+    if any(at.status in OPEN_STATUSES for at in self.state.attempts.values()):
+        raise RuleError(ATTEMPT_IN_PROGRESS_MESSAGE)
     if self.config.attempt_limit is not None:
         for pid in (initiator, partner):
             count = sum(pid in (at.a, at.b) and not at.overtime and not at.voided
@@ -72,7 +78,7 @@ def commit_funding(self, player_id, attempt_id, amount):
     at = self.state.attempts.get(attempt_id)
     player = self.state.players.get(player_id)
     if not at or at.status != "PREPARING" or player_id not in (at.a, at.b):
-        raise RuleError("Funding is only available before category selection")
+        raise RuleError("Funding is only available before attempt lock-in")
     if not player or amount <= 0 or amount > player.influence - player.funding_committed:
         raise RuleError("Insufficient unused Influence")
     if sum(at.funding.values()) + amount > self.config.funding_limit:
@@ -80,15 +86,15 @@ def commit_funding(self, player_id, attempt_id, amount):
     self._append("funding_committed", player_id, {"attempt_id": attempt_id, "amount": amount})
 
 
-def select_category(self, player_id, attempt_id):
+def lock_funding(self, player_id, attempt_id):
     at = self.state.attempts.get(attempt_id)
     if not at or at.status != "PREPARING" or player_id not in (at.a, at.b):
-        raise RuleError("Attempt is not ready for category selection")
+        raise RuleError("Attempt is not ready for lock-in")
     name = self.rng.choice(sorted(REGISTRY))
     difficulty = _difficulty(self.state, at.a, at.b)
     difficulty = max(1, difficulty - sum(effect["code"] == "E04" for effect in _effective_effects(at)))
     round_data = REGISTRY[name].new_round(self.rng, difficulty)
-    self._append("attempt_category_selected", player_id, {
+    self._append("attempt_locked", player_id, {
         "attempt_id": attempt_id, "minigame": name,
         "round": round_data, "difficulty": difficulty,
     })
@@ -98,7 +104,9 @@ def begin_attempt(self, player_id, attempt_id):
     at = self.state.attempts.get(attempt_id)
     if not at or at.status != "SELECTED" or player_id not in (at.a, at.b):
         raise RuleError("Attempt is not ready to begin")
-    self._append("attempt_begun", player_id, {"attempt_id": attempt_id})
+    if player_id in at.ready:
+        raise RuleError("You are already ready")
+    self._append("attempt_ready", player_id, {"attempt_id": attempt_id})
 
 
 def finish_attempt(self, attempt_id, success):
@@ -140,7 +148,8 @@ def submit_attempt(self, attempt_id, player_id, payload):
 
 def attempt_started(state, event):
     data = event.data
-    if state.phase != Phase.OPEN_FLOOR or data["attempt_id"] in state.attempts:
+    if (state.phase != Phase.OPEN_FLOOR or data["attempt_id"] in state.attempts
+            or any(at.status in OPEN_STATUSES for at in state.attempts.values())):
         raise InvalidEvent
     state.attempts[data["attempt_id"]] = Attempt(
         data["attempt_id"], event.actor, data["partner"], Goal(data["goal"]),
@@ -169,7 +178,7 @@ def funding_committed(state, event):
     player.funding_committed += amount
 
 
-def category_selected(state, event):
+def attempt_locked(state, event):
     at = state.attempts.get(event.data["attempt_id"])
     if not at or at.status != "PREPARING" or event.actor not in (at.a, at.b):
         raise InvalidEvent
@@ -179,10 +188,14 @@ def category_selected(state, event):
     at.status = "SELECTED"
 
 
-def attempt_begun(state, event):
+def attempt_ready(state, event):
     at = state.attempts.get(event.data["attempt_id"])
-    if not at or at.status != "SELECTED" or event.actor not in (at.a, at.b):
+    if (not at or at.status != "SELECTED" or event.actor not in (at.a, at.b)
+            or event.actor in at.ready):
         raise InvalidEvent
+    at.ready.append(event.actor)
+    if len(at.ready) < 2:
+        return
     at.status = "ACTIVE"
     at.active_at = event.ts
     effects = [effect["code"] for effect in _effective_effects(at)]
@@ -234,7 +247,7 @@ def resolve_attempt(state, event):
 register("attempt_started", attempt_started)
 register("attempt_accepted", attempt_accepted)
 register("funding_committed", funding_committed)
-register("attempt_category_selected", category_selected)
-register("attempt_begun", attempt_begun)
+register("attempt_locked", attempt_locked)
+register("attempt_ready", attempt_ready)
 register("attempt_submission", attempt_submission)
 register(["attempt_finished", "attempt_timeout", "attempt_cancelled"], resolve_attempt)

@@ -33,7 +33,8 @@ Politicians cast their private committee votes during the final vote. The final
 device, committee, and mandate results become public when the host closes it.
 
 Engineers register an attempt with a partner, prepare cards and up to four
-Influence in funding, select a puzzle category, and start the timer. Each
+Influence in funding, lock in the funding to receive a random puzzle, and both
+ready up to start the timer. Each
 Engineer gets three ordinary attempts; the timer is normally 60 seconds.
 Difficulty rises with completed attempts. A correct answer moves the device
 three steps in the declared direction plus successful funding and card bonuses,
@@ -52,8 +53,24 @@ Blackmail Dossier lets its target choose a discard or ballot penalty.
 python -m centigrade.sim --players 30 --red-fraction 0.4 --runs 500 --influence-per-aristocrat 5
 ```
 
+## Minigame test stub
+
+Run a puzzle locally without starting the web app:
+
+```sh
+python -m centigrade.minigames --game schematic_matching --tier 2 --seed 7
+```
+
+The stub prints both private player views, then prompts for a slot and a JSON
+submission. Use `{"code":"S1"}` for schematic matching, `{"moves":"RRDD"}`
+for route finding, or `{"sequence":"Purge, Align, Seal, Charge, Test"}` for
+procedure sequencing. These show payload shapes; whether an answer is correct
+depends on the generated puzzle. The puzzle and expected answer stay generated
+by the minigame; `--seed` makes a round repeatable.
+
 ## Tests
 
 ```sh
+python -m pip install -e ".[test]"
 python -m pytest -v
 ```

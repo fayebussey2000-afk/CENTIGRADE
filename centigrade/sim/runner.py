@@ -42,7 +42,7 @@ def run_game(p: SimParams):
             ): continue
             goal=Goal.READY if rng.random()<.5 else Goal.NOT_READY
             aid=g.start_attempt(a,b,goal); g.accept_attempt(b,aid)
-            g.select_category(a,aid); g.begin_attempt(a,aid)
+            g.lock_funding(a,aid); g.begin_attempt(a,aid); g.begin_attempt(b,aid)
             success=rng.random()<p.trustworthiness
             if g.state.players[a].team!=g.state.players[b].team: success=rng.random()<p.trustworthiness
             g.finish_attempt(aid,success)

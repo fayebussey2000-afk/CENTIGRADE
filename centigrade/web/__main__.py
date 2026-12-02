@@ -7,6 +7,6 @@ def main():
     a=ap.parse_args(); key=a.host_key or secrets.token_urlsafe(8)
     app,sio=create_app(Game(),key)
     print(f'Player: http://{a.host}:{a.port}/'); print(f'Screen: http://{a.host}:{a.port}/screen'); print(f'Host: http://{a.host}:{a.port}/host?key={key}')
-    sio.run(app,host=a.host,port=a.port)
+    sio.run(app,host=a.host,port=a.port,allow_unsafe_werkzeug=True)
 
 if __name__=='__main__': main()

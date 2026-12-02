@@ -239,6 +239,11 @@ def play_card(self, actor, card_id, args):
         if any(at.status != "DONE" and (actor in (at.a, at.b) or partner in (at.a, at.b))
                for at in state.attempts.values()):
             raise RuleError("An Engineer already has an open attempt")
+        if any(at.status != "DONE" for at in state.attempts.values()):
+            raise RuleError(
+                "Another Engineer attempt is already in progress. "
+                "Please wait for it to finish before starting a new one."
+            )
         try:
             goal = Goal(args.get("goal"))
         except ValueError:
@@ -375,7 +380,8 @@ def card_played(state, event):
         if code == "E06":
             if (state.phase != Phase.OPEN_FLOOR or args.get("partner") not in state.players
                     or state.players[args["partner"]].role != Role.ENGINEER
-                    or any(play["code"] == "E06" for play in state.card_plays)):
+                    or any(play["code"] == "E06" for play in state.card_plays)
+                    or any(at.status != "DONE" for at in state.attempts.values())):
                 raise InvalidEvent
         else:
             at = state.attempts.get(args.get("attempt_id"))

@@ -38,15 +38,20 @@ class SchematicMatching:
             option["code"] for option, spec in zip(alternatives, variants)
             if spec == target
         )
-        return {"target": self.describe(target), "alternatives": alternatives, "answer": correct}
+        return {
+            "target": self.describe(target),
+            "target_visual": target,
+            "alternatives": alternatives,
+            "answer": correct,
+        }
 
     def views(self, round):
         common = {
-            "objective": "Describe the target schematic and find its exact match among the alternatives.",
-            "submission": "Submit the matching answer code (for example, S1).",
+            "objective": "Work together to match the target schematic with a coded alternative.",
+            "submission": "The player with the coded alternatives submits the matching code.",
         }
         return {
-            "a": {**common, "target": round["target"]},
+            "a": {**common, "target_visual": round["target_visual"]},
             "b": {**common, "alternatives": round["alternatives"]},
         }
 

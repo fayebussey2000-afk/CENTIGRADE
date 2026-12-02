@@ -314,6 +314,66 @@ function renderEngineer(state) {
   if (partners.some(player => player.id === previous)) select.value = previous;
 }
 
+function renderSchematicVisual(parent, spec) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const create = (tag, attributes = {}) => {
+    const node = document.createElementNS(namespace, tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    return node;
+  };
+  const svg = create('svg', {
+    viewBox: '0 0 220 180',
+    class: 'schematic-visual',
+    role: 'img',
+    'aria-label': `Target schematic: ${spec.outer} with a ${spec.inner}, a ${spec.gap} gap, and a dot on the ${spec.dot}.`
+  });
+  const frame = add(parent, 'div', '', 'schematic-frame');
+  const titleNode = create('title');
+  titleNode.textContent = 'Target schematic';
+  svg.appendChild(titleNode);
+
+  const points = {
+    triangle: '110,28 162,132 58,132',
+    hexagon: '110,28 158,56 158,124 110,152 62,124 62,56'
+  };
+  svg.appendChild(create('polygon', {points: points[spec.outer], class: 'schematic-outer'}));
+
+  const gaps = {
+    triangle: {
+      top: [100, 23, 20, 10], right: [132, 72, 15, 23],
+      bottom: [100, 126, 20, 12], left: [73, 72, 15, 23]
+    },
+    hexagon: {
+      top: [100, 22, 20, 11], right: [151, 80, 14, 20],
+      bottom: [100, 147, 20, 11], left: [55, 80, 14, 20]
+    }
+  };
+  const [x, y, width, height] = gaps[spec.outer][spec.gap];
+  svg.appendChild(create('rect', {
+    x, y, width, height, class: 'schematic-gap'
+  }));
+
+  if (spec.inner === 'circle') {
+    svg.appendChild(create('circle', {
+      cx: 110, cy: 90, r: 23, class: 'schematic-inner'
+    }));
+  } else {
+    svg.appendChild(create('rect', {
+      x: 87, y: 67, width: 46, height: 46, class: 'schematic-inner'
+    }));
+  }
+
+  const dots = {
+    top: [110, 13], right: [179, 90],
+    bottom: [110, 167], left: [41, 90]
+  };
+  const [dotX, dotY] = dots[spec.dot];
+  svg.appendChild(create('circle', {
+    cx: dotX, cy: dotY, r: 6, class: 'schematic-dot'
+  }));
+  frame.appendChild(svg);
+}
+
 let lastAttempt;
 function renderAttempt(attempt) {
   $('attempt-panel').hidden = !attempt;
@@ -327,7 +387,7 @@ function renderAttempt(attempt) {
   if (attempt.can_accept) button(target, 'Accept attempt', () => send('accept_attempt', {attempt_id: attempt.id}), 'button primary');
   if (attempt.can_cancel) button(target, attempt.can_accept ? 'Decline' : 'Cancel invitation', () => send('decline_attempt', {attempt_id: attempt.id}), 'button');
   if (attempt.status === 'PREPARING') {
-    add(target, 'p', `Funding committed: ${attempt.funding} / ${attempt.funding_limit}. Choose the puzzle category after funding and before the timer.`, 'muted');
+    add(target, 'p', `Funding committed: ${attempt.funding} / ${attempt.funding_limit}. The puzzle is chosen automatically when you lock in funding.`, 'muted');
     if (attempt.funding_available > 0 && attempt.funding < attempt.funding_limit) {
       const form = add(target, 'form', '', 'form-grid compact');
       const amount = document.createElement('input');
@@ -339,11 +399,18 @@ function renderAttempt(attempt) {
       submit.type = 'submit';
       form.addEventListener('submit', event => { event.preventDefault(); send('commit_funding', {attempt_id: attempt.id, amount: Number(amount.value)}); });
     }
-    button(target, 'Choose puzzle category', () => send('select_category', {attempt_id: attempt.id}), 'button primary');
+    button(target, 'Lock in Funding', () => send('lock_funding', {attempt_id: attempt.id}), 'button primary');
   }
   if (attempt.status === 'SELECTED') {
-    add(target, 'p', `${title(attempt.minigame)} · Tier ${attempt.difficulty}. Start the timer when both Engineers are ready.`, 'muted');
-    button(target, 'Start timer', () => send('begin_attempt', {attempt_id: attempt.id}), 'button primary');
+    add(target, 'p', `${title(attempt.minigame)} · Tier ${attempt.difficulty}.`, 'muted');
+    if (attempt.ready) {
+      add(target, 'p', `Waiting for ${attempt.partner} to be ready.`, 'accent-line');
+    } else {
+      add(target, 'p', attempt.partner_ready
+        ? `${attempt.partner} is ready and waiting for you.`
+        : 'Both Engineers must be ready before the timer starts.', 'muted');
+      button(target, 'Ready', () => send('begin_attempt', {attempt_id: attempt.id}), 'button primary');
+    }
   }
   if (attempt.status !== 'ACTIVE' || !attempt.round_view) return;
   const view = attempt.round_view;
@@ -352,6 +419,7 @@ function renderAttempt(attempt) {
   timer.id = 'attempt-timer';
   add(target, 'p', view.objective);
   add(target, 'p', view.submission, 'muted');
+  if (view.target_visual) renderSchematicVisual(target, view.target_visual);
   if (view.target) add(target, 'div', view.target, 'puzzle-clue');
   if (view.alternatives) {
     const list = add(target, 'ol', '', 'puzzle-list');
@@ -359,12 +427,123 @@ function renderAttempt(attempt) {
   }
   if (view.grid) {
     add(target, 'p', view.legend, 'muted small');
-    add(target, 'pre', view.grid.join('\n'), 'puzzle-grid');
+    const map = add(target, 'div', '', 'route-map');
+    map.style.gridTemplateColumns = `repeat(${view.grid[0].length}, minmax(0, 1fr))`;
+    map.setAttribute('role', 'img');
+    map.setAttribute('aria-label', `${view.grid.length} by ${view.grid[0].length} partial route map. ${view.legend}`);
+    for (const row of view.grid) {
+      for (const marker of row) {
+        const tileClass = {
+          S: 'route-cell-start',
+          F: 'route-cell-finish',
+          '#': 'route-cell-wall',
+          '?': 'route-cell-unknown'
+        }[marker];
+        const tile = add(map, 'div', marker === '#' ? '' : marker, `route-cell ${tileClass}`);
+        tile.setAttribute('aria-hidden', 'true');
+      }
+    }
   }
-  if (view.operations) add(target, 'p', `Operations: ${view.operations.join(', ')}`, 'puzzle-clue');
   if (view.rules) {
     const list = add(target, 'ul', '', 'puzzle-list');
     for (const rule of view.rules) add(list, 'li', rule);
+  }
+  if (attempt.minigame === 'route_finding' && view.grid) {
+    const moves = [];
+    const symbols = {U: '↑', D: '↓', L: '←', R: '→'};
+    const preview = add(target, 'p', '', 'route-preview');
+    preview.setAttribute('role', 'status');
+    preview.setAttribute('aria-live', 'polite');
+    const pad = add(target, 'div', '', 'route-controls');
+    const actions = add(target, 'div', '', 'route-actions');
+    const arrowButtons = [];
+    const lock = button(actions, 'Lock in answer', () => {
+      lock.disabled = true;
+      send('attempt_submit', {
+        attempt_id: attempt.id,
+        payload: {moves: moves.join('')}
+      });
+    }, 'button primary');
+    const undo = button(actions, 'Undo', () => {
+      moves.pop();
+      updateMoves();
+    }, 'button');
+    const clear = button(actions, 'Clear', () => {
+      moves.length = 0;
+      updateMoves();
+    }, 'button');
+
+    function updateMoves() {
+      preview.textContent = moves.length
+        ? `Moves (${moves.length}): ${moves.map(move => symbols[move]).join(' ')}`
+        : 'Tap the arrows to build your route.';
+      lock.disabled = moves.length === 0;
+      undo.disabled = moves.length === 0;
+      clear.disabled = moves.length === 0;
+      for (const arrow of arrowButtons) arrow.disabled = moves.length >= 100;
+    }
+
+    for (const [move, symbol, label, position] of [
+      ['U', '↑', 'Move up', 'route-up'],
+      ['L', '←', 'Move left', 'route-left'],
+      ['D', '↓', 'Move down', 'route-down'],
+      ['R', '→', 'Move right', 'route-right']
+    ]) {
+      const arrow = button(pad, symbol, () => {
+        if (moves.length < 100) moves.push(move);
+        updateMoves();
+      }, `button route-arrow ${position}`);
+      arrow.setAttribute('aria-label', label);
+      arrowButtons.push(arrow);
+    }
+    updateMoves();
+    return;
+  }
+  if (view.operations) {
+    const steps = add(target, 'div', '', 'sequence-steps');
+    const preview = add(target, 'ol', '', 'sequence-order');
+    const empty = add(target, 'p', 'No steps selected yet.', 'muted small');
+    const actions = add(target, 'div', '', 'sequence-actions');
+    const selected = [];
+    const stepButtons = new Map();
+    const lock = button(actions, 'Lock in answer', () => {
+      lock.disabled = true;
+      send('attempt_submit', {
+        attempt_id: attempt.id,
+        payload: {sequence: selected.join(', ')}
+      });
+    }, 'button primary');
+    const clear = button(actions, 'Clear', () => {
+      selected.length = 0;
+      updateSequence();
+    }, 'button');
+
+    function updateSequence() {
+      preview.replaceChildren();
+      empty.hidden = selected.length > 0;
+      selected.forEach((operation, index) => {
+        add(preview, 'li', `${index + 1}. ${operation}`);
+      });
+      for (const [operation, stepButton] of stepButtons) {
+        const isSelected = selected.includes(operation);
+        stepButton.disabled = isSelected;
+        stepButton.setAttribute('aria-pressed', String(isSelected));
+      }
+      lock.disabled = selected.length !== view.operations.length;
+      clear.disabled = selected.length === 0;
+    }
+
+    for (const operation of view.operations) {
+      const stepButton = button(steps, operation, () => {
+        if (selected.includes(operation)) return;
+        selected.push(operation);
+        updateSequence();
+      }, 'button sequence-step');
+      stepButton.setAttribute('aria-pressed', 'false');
+      stepButtons.set(operation, stepButton);
+    }
+    updateSequence();
+    return;
   }
   const form = add(target, 'form', '', 'answer-form');
   const input = document.createElement('input');

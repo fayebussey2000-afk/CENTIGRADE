@@ -5,50 +5,82 @@ class RouteFinding:
     name = "route_finding"
     directions = {"U": (-1, 0), "D": (1, 0), "L": (0, -1), "R": (0, 1)}
 
-    def _solvable(self, obstacles, size):
-        start, finish = (0, 0), (size - 1, size - 1)
-        seen, queue = {start}, deque([start])
+    def _shortest_distance(self, start, finish, walls, size):
+        seen, queue = {start}, deque([(start, 0)])
         while queue:
-            row, col = queue.popleft()
+            (row, col), distance = queue.popleft()
             if (row, col) == finish:
-                return True
+                return distance
             for dr, dc in self.directions.values():
                 nxt = (row + dr, col + dc)
                 if (0 <= nxt[0] < size and 0 <= nxt[1] < size
-                        and nxt not in obstacles and nxt not in seen):
+                        and nxt not in walls and nxt not in seen):
                     seen.add(nxt)
-                    queue.append(nxt)
-        return False
+                    queue.append((nxt, distance + 1))
+        return None
 
     def new_round(self, rng, tier=1):
-        size = 3 + max(1, min(tier, 3))
-        cells = [(r, c) for r in range(size) for c in range(size)
-                 if (r, c) not in ((0, 0), (size - 1, size - 1))]
-        for _ in range(100):
-            obstacles = set(rng.sample(cells, size + 2))
-            if self._solvable(obstacles, size):
+        tier = max(1, min(tier, 3))
+        size = 5 + 2 * tier
+        corners = {(0, 0), (0, size - 1), (size - 1, 0), (size - 1, size - 1)}
+        cells = [(row, col) for row in range(size) for col in range(size)
+                 if (row, col) not in corners]
+        endpoint_pairs = [
+            (start, finish)
+            for start in cells
+            for finish in cells
+            if start != finish
+            and abs(start[0] - finish[0]) + abs(start[1] - finish[1]) >= size
+        ]
+        start, finish = rng.choice(endpoint_pairs)
+        available_walls = [cell for cell in cells if cell not in (start, finish)]
+        wall_count = 2 * size
+        for _ in range(200):
+            walls = rng.sample(available_walls, wall_count)
+            if self._shortest_distance(start, finish, set(walls), size) is not None:
                 break
         else:
-            obstacles = {(r, c) for r in range(1, size - 1) for c in range(1, size - 1)}
-        return {"size": size, "start": [0, 0],
-                "finish": [size - 1, size - 1],
-                "obstacles": [list(cell) for cell in sorted(obstacles)]}
+            raise RuntimeError("Could not generate a solvable route puzzle.")
+        split = wall_count // 2
+        return {
+            "size": size,
+            "start": list(start),
+            "finish": list(finish),
+            "walls_a": [list(cell) for cell in sorted(walls[:split])],
+            "walls_b": [list(cell) for cell in sorted(walls[split:])],
+        }
 
     def views(self, round):
         size = round["size"]
         common = {
-            "objective": "Find a route from start to finish without entering an obstacle.",
-            "submission": "Submit moves using U, D, L, R (for example, DDRR). Rows and columns start at 1.",
+            "objective": "Share your partial maps and find a route that avoids both players' walls.",
+            "submission": "Combine both wall maps, tap the arrows to trace a route, then lock it in. Undo removes the last move; Clear removes the route.",
         }
         start, finish = tuple(round["start"]), tuple(round["finish"])
-        obstacles = {tuple(cell) for cell in round["obstacles"]}
-        a_grid = ["".join("S" if (r, c) == start else "F" if (r, c) == finish else "."
-                          for c in range(size)) for r in range(size)]
-        b_grid = ["".join("#" if (r, c) in obstacles else "."
-                          for c in range(size)) for r in range(size)]
+
+        def partial_grid(endpoint, marker, walls):
+            own_walls = {tuple(cell) for cell in walls}
+            return [
+                "".join(
+                    marker if (row, col) == endpoint
+                    else "#" if (row, col) in own_walls
+                    else "?"
+                    for col in range(size)
+                )
+                for row in range(size)
+            ]
+
         return {
-            "a": {**common, "grid": a_grid, "legend": "S = start, F = finish, . = other cells"},
-            "b": {**common, "grid": b_grid, "legend": "# = obstacle, . = other cells"},
+            "a": {
+                **common,
+                "grid": partial_grid(start, "S", round["walls_a"]),
+                "legend": "S = start, # = your wall, ? = unknown cell; ask your partner about their walls and the finish.",
+            },
+            "b": {
+                **common,
+                "grid": partial_grid(finish, "F", round["walls_b"]),
+                "legend": "F = finish, # = your wall, ? = unknown cell; ask your partner about their walls and the start.",
+            },
         }
 
     def submit(self, round, slot, payload):
@@ -59,14 +91,14 @@ class RouteFinding:
         if not moves or len(moves) > 100 or any(move not in self.directions for move in moves):
             return False
         row, col = round["start"]
-        obstacles = {tuple(cell) for cell in round["obstacles"]}
+        walls = {tuple(cell) for cell in round["walls_a"] + round["walls_b"]}
         for move in moves:
             dr, dc = self.directions[move]
             row += dr
             col += dc
             if not (0 <= row < round["size"] and 0 <= col < round["size"]):
                 return False
-            if (row, col) in obstacles:
+            if (row, col) in walls:
                 return False
         return [row, col] == round["finish"]
 
