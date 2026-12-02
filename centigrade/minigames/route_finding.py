@@ -3,11 +3,10 @@ from collections import deque
 
 class RouteFinding:
     name = "route_finding"
-    size = 5
     directions = {"U": (-1, 0), "D": (1, 0), "L": (0, -1), "R": (0, 1)}
 
-    def _solvable(self, obstacles):
-        start, finish = (0, 0), (self.size - 1, self.size - 1)
+    def _solvable(self, obstacles, size):
+        start, finish = (0, 0), (size - 1, size - 1)
         seen, queue = {start}, deque([start])
         while queue:
             row, col = queue.popleft()
@@ -15,23 +14,24 @@ class RouteFinding:
                 return True
             for dr, dc in self.directions.values():
                 nxt = (row + dr, col + dc)
-                if (0 <= nxt[0] < self.size and 0 <= nxt[1] < self.size
+                if (0 <= nxt[0] < size and 0 <= nxt[1] < size
                         and nxt not in obstacles and nxt not in seen):
                     seen.add(nxt)
                     queue.append(nxt)
         return False
 
-    def new_round(self, rng):
-        cells = [(r, c) for r in range(self.size) for c in range(self.size)
-                 if (r, c) not in ((0, 0), (self.size - 1, self.size - 1))]
+    def new_round(self, rng, tier=1):
+        size = 3 + max(1, min(tier, 3))
+        cells = [(r, c) for r in range(size) for c in range(size)
+                 if (r, c) not in ((0, 0), (size - 1, size - 1))]
         for _ in range(100):
-            obstacles = set(rng.sample(cells, 7))
-            if self._solvable(obstacles):
+            obstacles = set(rng.sample(cells, size + 2))
+            if self._solvable(obstacles, size):
                 break
         else:
-            obstacles = {(1, 1), (1, 2), (2, 1), (2, 2), (3, 1)}
-        return {"size": self.size, "start": [0, 0],
-                "finish": [self.size - 1, self.size - 1],
+            obstacles = {(r, c) for r in range(1, size - 1) for c in range(1, size - 1)}
+        return {"size": size, "start": [0, 0],
+                "finish": [size - 1, size - 1],
                 "obstacles": [list(cell) for cell in sorted(obstacles)]}
 
     def views(self, round):

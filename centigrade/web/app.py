@@ -54,7 +54,9 @@ def create_app(game,host_key='change-me'):
             emit('player_state',player_view(game,pid),room=request.sid); return
         if existing:
             emit('error',{'message':'Name already taken'},room=request.sid); return
-        pid=game.add_player('host1',name); ids.tokens['token-'+pid]=pid; ids.sid_to_pid[request.sid]=pid; sid_pid[request.sid]=pid
+        try: pid=game.add_player('host1',name)
+        except RuleError as e: emit('error',{'message':str(e)},room=request.sid); return
+        ids.tokens['token-'+pid]=pid; ids.sid_to_pid[request.sid]=pid; sid_pid[request.sid]=pid
         emit('joined',{'pid':pid,'token':'token-'+pid},room=request.sid); broadcast()
 
     @sio.on('choose')
@@ -69,10 +71,32 @@ def create_app(game,host_key='change-me'):
     def start(data): command(game.start_attempt,sid_pid.get(request.sid),data['partner'],Goal(data['goal']))
     @sio.on('accept_attempt')
     def accept_attempt(data): command(game.accept_attempt,sid_pid.get(request.sid),int(data['attempt_id']))
+    @sio.on('decline_attempt')
+    def decline_attempt(data): command(game.decline_attempt,sid_pid.get(request.sid),int(data['attempt_id']))
+    @sio.on('commit_funding')
+    def commit_funding(data): command(game.commit_funding,sid_pid.get(request.sid),int(data['attempt_id']),int(data['amount']))
+    @sio.on('select_category')
+    def select_category(data): command(game.select_category,sid_pid.get(request.sid),int(data['attempt_id']))
+    @sio.on('begin_attempt')
+    def begin_attempt(data): command(game.begin_attempt,sid_pid.get(request.sid),int(data['attempt_id']))
     @sio.on('attempt_submit')
     def submit(data): command(game.submit_attempt,int(data['attempt_id']),sid_pid.get(request.sid),data.get('payload',{}))
     @sio.on('vote')
     def vote(data): command(game.cast_vote,sid_pid.get(request.sid),data['candidate'])
+    @sio.on('nominate')
+    def nominate(data): command(game.nominate,sid_pid.get(request.sid),data['endorsee'])
+    @sio.on('committee_vote')
+    def committee_vote(data): command(game.cast_committee_vote,sid_pid.get(request.sid),data['team'])
+    @sio.on('choose_card')
+    def choose_card(data): command(game.choose_card,sid_pid.get(request.sid),data['choice_id'],data['code'])
+    @sio.on('play_card')
+    def play_card(data): command(game.play_card,sid_pid.get(request.sid),data['card_id'],data.get('args',{}))
+    @sio.on('respond_blackmail')
+    def respond_blackmail(data): command(game.respond_blackmail,sid_pid.get(request.sid),int(data['play_id']),data.get('discard_card'))
+    @sio.on('respond_coalition')
+    def respond_coalition(data): command(game.respond_coalition,sid_pid.get(request.sid),int(data['request_id']),bool(data['accept']))
+    @sio.on('respond_extraordinary')
+    def respond_extraordinary(data): command(game.respond_extraordinary,sid_pid.get(request.sid),int(data['request_id']),bool(data['accept']))
     @sio.on('cast_influence')
     def cast(data): command(game.cast_influence,sid_pid.get(request.sid),data['candidate'],int(data['amount']))
     @sio.on('final_vote')
@@ -88,9 +112,13 @@ def create_app(game,host_key='change-me'):
     host_commands={
         'lock_roster':lambda d:game.lock_roster('host1'),'begin':lambda d:game.begin_game('host1'),
         'close_selection':lambda d:game.close_selection('host1'),'open_seat_vote':lambda d:game.open_seat_vote('host1'),
+        'begin_seat_vote':lambda d:game.begin_seat_vote('host1'),
         'close_seat_vote':lambda d:game.close_seat_vote('host1'),'end_open_floor':lambda d:game.end_open_floor('host1'),
+        'open_final_vote':lambda d:game.open_final_vote('host1'),
         'close_final_vote':lambda d:game.close_final_vote('host1')
     }
+    host_commands['begin_next_phase']=lambda d:game.begin_next_phase('host1')
+    host_commands['open_investigation']=lambda d:game.open_investigation('host1')
     @sio.on('host')
     def host_event(data):
         if request.sid not in host_sids: emit('error',{'message':'Forbidden'},room=request.sid); return

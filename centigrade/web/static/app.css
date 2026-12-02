@@ -105,6 +105,13 @@ select option { color: var(--text); }
 .roster-details { display: grid; min-width: 0; }
 .roster-details strong { overflow-wrap: anywhere; }
 .puzzle-clue { background: #1d3c45; border-left: 3px solid var(--orange); border-radius: 7px; padding: 13px; margin: 13px 0; }
+.card-list { display: grid; gap: 10px; }
+.action-card { border: 1px solid #58736f; border-radius: 12px; padding: 15px; background: linear-gradient(120deg, #234339, #1c3540); }
+.action-card .eyebrow { display: block; margin-bottom: 6px; }
+.action-card h3 { font-size: 1.05rem; }
+.action-card p:last-child { margin-bottom: 0; }
+.card-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 14px; }
+.card-form .button { grid-column: 1 / -1; justify-self: start; }
 .puzzle-list { padding-left: 22px; }
 .puzzle-list li { margin-bottom: 10px; }
 .puzzle-grid { display: inline-block; padding: 15px 20px; border: 1px solid #4d6972; border-radius: 10px; background: #0a1c25; font: 700 1.45rem/1.25 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .25em; }
@@ -116,6 +123,10 @@ select option { color: var(--text); }
 .offer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid #35505a; }
 .offer-description { flex: 1 1 150px; font-size: .85rem; }
 main:not(.shell) { max-width: 680px; margin: auto; padding: 16px; }
+.screen-shell { max-width: 1000px !important; padding: 5vh 30px !important; text-align: center; }
+.screen-score { color: var(--mint); font-size: clamp(6rem, 20vw, 15rem); font-weight: 900; line-height: 1.1; text-shadow: 0 0 70px #81e6c680; }
+.screen-seats { font-size: 1.8rem; margin: 20px 0 50px; }
+.screen-ticker { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 18px; }
 @media (max-width: 900px) {
   .host-grid, .player-layout { grid-template-columns: 1fr; }
 }
@@ -132,4 +143,5 @@ main:not(.shell) { max-width: 680px; margin: auto; padding: 16px; }
   .form-grid.compact { grid-template-columns: 1fr 92px; }
   .form-grid.compact .button { grid-column: 1 / -1; }
   .answer-form { flex-direction: column; }
+  .card-form { grid-template-columns: 1fr; }
 }

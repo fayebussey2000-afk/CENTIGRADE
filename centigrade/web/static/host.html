@@ -44,7 +44,11 @@ const phases = {
   locked: ['Roster locked', 'Everyone is in. Begin role and team selection.'],
   selection: ['Selection', 'Players are choosing their public roles and secret teams.'],
   open_floor: ['Open floor', 'Engineers can attempt puzzles, influence can move, and committee seats can be filled.'],
+  between_phases: ['Between phases', 'Election results are official. Begin the next working phase when ready.'],
+  extraordinary_window: ['Extraordinary election window', 'A qualifying card may challenge a seat before investigation begins.'],
+  investigation: ['Investigation', 'Resolve the investigation, then prepare the final mandate.'],
   final_vote: ['Final vote', 'Players are casting their weighted team votes.'],
+  final_preparing: ['Final preparations', 'Play cards that affect the final mandate, then open the vote.'],
   finished: ['Finished', 'The three electors have been counted.']
 };
 const title = text => text ? text.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase()) : 'Unchosen';
@@ -81,17 +85,28 @@ function renderActions(state) {
   const target = $('phase-actions');
   target.replaceChildren();
   const vote = state.seat_votes.at(-1);
-  const openVote = vote && !vote.winner;
+  const openVote = vote && vote.stage !== 'DONE';
   const eligible = state.players.some(player => player.role === 'politician' && !player.seat);
+  const attemptsOpen = state.attempts.some(attempt => ['PENDING', 'PREPARING', 'SELECTED', 'ACTIVE'].includes(attempt.status));
   if (state.phase === 'lobby') button(target, 'Lock roster', 'lock_roster', true);
   if (state.phase === 'locked') button(target, 'Begin selection', 'begin', true);
   if (state.phase === 'selection') button(target, 'Close selection', 'close_selection', true);
   if (state.phase === 'open_floor') {
-    if (openVote) button(target, 'Close seat vote', 'close_seat_vote', true);
-    else if (eligible && state.seats.length < state.committee_seats) button(target, 'Open seat vote', 'open_seat_vote', true);
-    if (!openVote) button(target, 'End open floor', 'end_open_floor');
+    if (vote?.stage === 'CAMPAIGN') button(target, 'Open ballot', 'begin_seat_vote', true);
+    else if (openVote) button(target, vote.stage === 'RUNOFF' ? 'Close runoff' : 'Close seat vote', 'close_seat_vote', true);
+    else if (eligible && state.seats.length < state.committee_seats && !attemptsOpen) button(target, 'Open seat vote', 'open_seat_vote', true);
+    else if (attemptsOpen) add(target, 'span', 'Finish open attempts before the election.', 'muted small');
+    if (!openVote && !eligible) button(target, 'Prepare final mandate', 'end_open_floor');
   }
+  if (state.phase === 'between_phases') button(target, `Begin working phase ${state.working_phase + 1}`, 'begin_next_phase', true);
+  if (state.phase === 'extraordinary_window') {
+    if (vote?.stage === 'CAMPAIGN') button(target, 'Open extraordinary ballot', 'begin_seat_vote', true);
+    else if (openVote) button(target, vote.stage === 'RUNOFF' ? 'Close runoff' : 'Close extraordinary ballot', 'close_seat_vote', true);
+    else button(target, 'Open investigation', 'open_investigation', true);
+  }
+  if (state.phase === 'investigation') button(target, 'Prepare final mandate', 'end_open_floor', true);
   if (state.phase === 'final_vote') button(target, 'Close final vote', 'close_final_vote', true);
+  if (state.phase === 'final_preparing') button(target, 'Open final vote', 'open_final_vote', true);
 }
 
 let lastRoster;
@@ -113,8 +128,9 @@ function renderPlayers(state) {
     const badges = add(card, 'div', '', 'badges');
     add(badges, 'span', title(player.role), 'badge');
     add(badges, 'span', title(player.team), `badge ${player.team || ''}`);
+    add(badges, 'span', `${state.cards.filter(card => card.owner === player.id && !card.spent).length} cards`, 'badge');
     const resources = add(card, 'p', '', 'resources');
-    resources.textContent = `${player.influence} influence · ${player.backing} backing`;
+    resources.textContent = `${player.influence} Influence · ${player.funding_committed} used for funding`;
     const edits = add(card, 'div', '', 'player-edits');
     select(edits, 'Role', [['', 'Unchosen'], ['engineer', 'Engineer'], ['politician', 'Politician'], ['aristocrat', 'Aristocrat']], player.role,
       role => socket.emit('host', {action: 'set_role', pid: player.id, role}));
@@ -133,8 +149,11 @@ function renderCommittee(state) {
     add(row, 'strong', playerName(state, state.seats[i]));
   }
   const vote = state.seat_votes.at(-1);
-  if (vote && !vote.winner) {
-    add(target, 'p', `Seat ${state.seats.length + 1} vote open`, 'accent-line');
+  if (vote && vote.stage !== 'DONE') {
+    add(target, 'p', vote.extraordinary ? `Extraordinary challenge for Seat ${vote.challenged_seat + 1} · ${title(vote.stage)}` : `Seat ${state.seats.length + 1} · ${title(vote.stage)}`, 'accent-line');
+    for (const [candidate, endorsee] of Object.entries(vote.endorsements || {})) {
+      add(target, 'p', `${playerName(state, candidate)} endorses ${playerName(state, endorsee)}`, 'muted small');
+    }
     const entries = Object.entries(vote.tally || {}).sort((a, b) => b[1] - a[1]);
     if (!entries.length) add(target, 'p', 'Waiting for ballots.', 'muted');
     for (const [id, score] of entries) {
@@ -150,7 +169,8 @@ function renderActivity(state) {
   target.replaceChildren();
   const events = [
     ...state.attempts.map(attempt => ({id: attempt.id, text: `${playerName(state, attempt.a)} + ${playerName(state, attempt.b)} · ${title(attempt.minigame)} · ${title(attempt.outcome || attempt.status)}`})),
-    ...state.offers.map(offer => ({id: offer.id, text: `${playerName(state, offer.sender)} → ${playerName(state, offer.recipient)} · ${offer.amount} influence · ${title(offer.status)}`}))
+    ...state.offers.map(offer => ({id: offer.id, text: `${playerName(state, offer.sender)} → ${playerName(state, offer.recipient)} · ${offer.amount} influence · ${title(offer.status)}`})),
+    ...state.card_plays.map(play => ({id: play.event_id, text: `${playerName(state, play.actor)} played ${play.code} · ${play.contest || 'between contests'}`}))
   ].sort((a, b) => b.id - a.id).slice(0, 6);
   if (!events.length) add(target, 'p', 'Attempts and influence offers will appear here.', 'empty');
   for (const event of events) add(target, 'p', event.text, 'activity-line');
@@ -179,8 +199,10 @@ socket.on('host_state', state => {
   if (signature === lastState) return;
   lastState = signature;
   $('error').hidden = true;
-  $('phase-title').textContent = phases[state.phase]?.[0] || title(state.phase);
-  $('phase-help').textContent = phases[state.phase]?.[1] || '';
+  $('phase-title').textContent = state.phase === 'open_floor' ? `Working phase ${state.working_phase}` : phases[state.phase]?.[0] || title(state.phase);
+  const pending = state.pending_decisions;
+  const count = pending.blackmail + pending.coalition + pending.extraordinary;
+  $('phase-help').textContent = (phases[state.phase]?.[1] || '') + (count ? ` ${count} card decision${count === 1 ? '' : 's'} awaiting a player.` : '');
   $('player-count').textContent = state.players.length;
   $('readiness').textContent = Number(state.readiness).toFixed(1);
   $('seat-count').textContent = `${state.seats.length} / ${state.committee_seats}`;

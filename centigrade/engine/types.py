@@ -14,6 +14,10 @@ class Phase(str, Enum):
     LOCKED = "locked"
     SELECTION = "selection"
     OPEN_FLOOR = "open_floor"
+    BETWEEN_PHASES = "between_phases"
+    EXTRAORDINARY_WINDOW = "extraordinary_window"
+    INVESTIGATION = "investigation"
+    FINAL_PREPARING = "final_preparing"
     FINAL_VOTE = "final_vote"
     FINISHED = "finished"
 class Goal(str, Enum):
@@ -32,7 +36,9 @@ class Player:
     role: Optional[Role] = None
     team: Optional[Team] = None
     influence: int = 0
-    backing: int = 0
+    funding_committed: int = 0
+    locked_influence: int = 0
+    funding_locked_overlap: int = 0
     claimed: bool = False
 
 @dataclass
@@ -42,6 +48,13 @@ class Offer:
     recipient: str
     amount: int
     status: str = "pending"
+
+@dataclass
+class CardInstance:
+    id: str
+    owner: str
+    code: str
+    spent: bool = False
 
 @dataclass
 class Attempt:
@@ -54,14 +67,35 @@ class Attempt:
     outcome: Optional[Outcome]
     started_at: float
     round: dict = field(default_factory=dict)
+    active_at: Optional[float] = None
+    time_limit: float = 60.0
+    difficulty: int = 1
+    funding: dict = field(default_factory=dict)
+    effects: list = field(default_factory=list)
+    overtime: bool = False
+    movement: Optional[float] = None
+    voided: bool = False
+    completed: bool = False
 
 @dataclass
 class SeatVote:
     seat: int
     open: bool
     ballots: dict = field(default_factory=dict)
-    backing: list = field(default_factory=list)
     winner: Optional[str] = None
+    stage: str = "CAMPAIGN"
+    endorsements: dict = field(default_factory=dict)
+    weights: dict = field(default_factory=dict)
+    runoff_ballots: dict = field(default_factory=dict)
+    runoff_candidates: list = field(default_factory=list)
+    base_totals: dict = field(default_factory=dict)
+    final_totals: dict = field(default_factory=dict)
+    effects: list = field(default_factory=list)
+    withdrawn: list = field(default_factory=list)
+    extraordinary: bool = False
+    challenged_seat: Optional[int] = None
+    holder: Optional[str] = None
+    challenger: Optional[str] = None
 
 @dataclass
 class Result:
@@ -76,12 +110,21 @@ class Result:
 class GameState:
     config: object
     phase: Phase = Phase.LOBBY
+    working_phase: int = 1
     players: dict = field(default_factory=dict)
     offers: dict = field(default_factory=dict)
+    cards: dict = field(default_factory=dict)
     attempts: dict = field(default_factory=dict)
     readiness: float = 0.0
     seats: list = field(default_factory=list)
     seat_votes: list = field(default_factory=list)
+    committee_votes: dict = field(default_factory=dict)
+    card_choices: dict = field(default_factory=dict)
+    card_plays: list = field(default_factory=list)
+    final_effects: list = field(default_factory=list)
+    pending_blackmail: dict = field(default_factory=dict)
+    pending_coalitions: dict = field(default_factory=dict)
+    pending_extraordinary: dict = field(default_factory=dict)
     final_votes: dict = field(default_factory=dict)
     final_weights: dict = field(default_factory=dict)
     skipped: list = field(default_factory=list)

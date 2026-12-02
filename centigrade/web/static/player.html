@@ -22,15 +22,18 @@
       <div class="stat"><span>Role</span><strong id="my-role">Unchosen</strong></div>
       <div class="stat"><span>Secret team</span><strong id="my-team">Unchosen</strong></div>
       <div class="stat"><span>Influence</span><strong id="my-influence">0</strong></div>
-      <div class="stat"><span>Backing</span><strong id="my-backing">0</strong></div>
+      <div class="stat"><span>Cards in hand</span><strong id="my-card-count">0</strong></div>
     </section>
+    <section id="public-result" class="panel result-panel" hidden><p class="eyebrow">Official result</p><h2 id="public-winner"></h2><p id="public-electors"></p></section>
     <div class="player-layout">
       <div class="main-stack">
+        <section id="cards-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Private hand</p><h2>Your action cards</h2></div><span id="card-count" class="badge"></span></div><p class="muted small">Cards are single-use and cannot be traded. Your hand stays private. A strong card does not prove anyone's alignment.</p><div id="card-choices"></div><div id="cards" class="card-list"></div></section>
         <section id="selection" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Step 01</p><h2>Choose your side</h2></div></div><p class="muted">Roles are public. Your team stays private to you and the host. You may change your choice until selection closes.</p><form id="selection-form" class="form-grid"><label class="field-label">Role<select id="role"><option value="engineer">Engineer</option><option value="politician">Politician</option><option value="aristocrat">Aristocrat</option></select></label><label class="field-label">Team<select id="team"><option value="red">Red</option><option value="blue">Blue</option></select></label><button class="button primary" type="submit">Save choice</button></form></section>
         <section id="attempt-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Engineers</p><h2>Bomb attempt</h2></div></div><div id="attempt"></div></section>
         <section id="engineer-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Engineers</p><h2>Start an attempt</h2></div></div><p class="muted">Choose another Engineer and an objective. Your partner must accept before the puzzle begins.</p><form id="engineer-form" class="form-grid"><label class="field-label">Partner<select id="partner"></select></label><label class="field-label">Goal<select id="goal"><option value="ready">Make bomb ready</option><option value="not_ready">Make bomb not ready</option></select></label><button class="button primary" type="submit">Invite partner</button></form></section>
-        <section id="ballot-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Committee</p><h2 id="ballot-title">Seat vote</h2></div></div><p class="muted">Choose a politician for this seat. You can change your ballot while the vote is open.</p><div id="candidates" class="candidate-grid"></div><div id="backing-controls"></div></section>
-        <section id="final-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Last decision</p><h2>Final vote</h2></div></div><p class="muted">Vote for either team. Your vote is weighted by your remaining influence and backing. You can change it until the host closes voting.</p><div id="final-options" class="choice-row"></div><p id="final-choice" class="muted small"></p></section>
+        <section id="ballot-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Committee</p><h2 id="ballot-title">Seat vote</h2></div></div><p id="ballot-help" class="muted"></p><div id="candidates" class="candidate-grid"></div><div id="nomination"></div></section>
+        <section id="committee-vote-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Committee member</p><h2>Internal vote</h2></div></div><p class="muted">Cast one private vote for Ignition or Continuity. Influence and election cards do not change this vote.</p><div id="committee-options" class="choice-row"></div></section>
+        <section id="final-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Last decision</p><h2>Final vote</h2></div></div><p class="muted">Vote for either side. Your strength starts at one plus the Influence you held when voting opened, with any card bonuses added. You can change your choice until the host closes voting.</p><div id="final-options" class="choice-row"></div><p id="final-choice" class="muted small"></p></section>
         <section id="offers-panel" class="panel" hidden><div class="section-heading"><div><p class="eyebrow">Resources</p><h2>Influence</h2></div></div><div id="offer-form-area"></div><div id="offers"></div></section>
       </div>
       <aside class="panel roster-panel"><div class="section-heading"><div><p class="eyebrow">Around the room</p><h2>Players</h2></div><span id="roster-count" class="muted small"></span></div><div id="roster" class="roster-list"></div></aside>
@@ -61,8 +64,12 @@ const phaseText = {
   locked: 'The roster is locked. Selection will begin soon.',
   selection: 'Choose a role and a secret team.',
   open_floor: 'Work together, move influence, and vote for committee seats.',
+  between_phases: 'The election is complete. Wait for the next working phase.',
+  extraordinary_window: 'An extraordinary seat challenge may happen before investigation.',
+  investigation: 'The investigation window is open.',
   final_vote: 'Cast your final weighted vote.',
-  finished: 'The game has ended. The host has the result.'
+  final_preparing: 'Final mandate cards may be played before the host opens voting.',
+  finished: 'The game has ended. The official result is below.'
 };
 
 socket.on('connect', () => {
@@ -102,6 +109,191 @@ function renderRoster(state) {
   }
 }
 
+const selectField = (parent, label, entries) => {
+  const wrapper = add(parent, 'label', label, 'field-label');
+  const field = document.createElement('select');
+  for (const [value, text] of entries) {
+    const option = document.createElement('option');
+    option.value = value; option.textContent = text;
+    field.appendChild(option);
+  }
+  wrapper.appendChild(field);
+  return field;
+};
+const amountField = (parent, label, minimum, maximum) => {
+  const wrapper = add(parent, 'label', label, 'field-label');
+  const field = document.createElement('input');
+  field.type = 'number'; field.required = true; field.min = String(minimum);
+  field.max = String(maximum); field.value = String(minimum);
+  wrapper.appendChild(field);
+  return field;
+};
+
+function renderCardForm(item, card, state) {
+  const code = card.code;
+  const campaign = state.ballot?.stage === 'CAMPAIGN';
+  const finalPrep = state.phase === 'final_preparing';
+  const preparing = state.open_attempts.filter(at => at.status === 'PREPARING');
+  const ownPreparing = preparing.filter(at => at.a_id === state.me.id || at.b_id === state.me.id);
+  const selected = state.open_attempts.filter(at => at.status === 'SELECTED' && (at.a_id === state.me.id || at.b_id === state.me.id));
+  const otherPlayers = state.roster.filter(player => player.id !== state.me.id);
+  const rosterOptions = state.roster.map(player => [player.id, player.name]);
+  const otherOptions = otherPlayers.map(player => [player.id, player.name]);
+  const candidateOptions = (state.ballot?.candidates || []).map(candidate => [candidate.id, `${candidate.name} → ${candidate.endorsee}`]);
+  const attemptOptions = attempts => attempts.map(at => [String(at.id), `${at.a} + ${at.b} (#${at.id})`]);
+  const fundingCard = ['A02', 'A04', 'A07'].includes(code);
+  const ownAttemptCard = ['E01', 'E03', 'E04', 'E07'].includes(code);
+  const anyAttemptCard = ['E05', 'E08'].includes(code);
+  const electionCard = ['A03', 'A08', 'P01', 'P02', 'P04', 'P06'].includes(code);
+  const dualCard = ['P05', 'P07', 'P08'].includes(code);
+  const betweenContests = ['open_floor', 'between_phases', 'extraordinary_window', 'investigation'].includes(state.phase);
+  const active = (['A01', 'A06'].includes(code) && betweenContests) ||
+    (fundingCard && preparing.length > 0) ||
+    (ownAttemptCard && ownPreparing.length > 0) ||
+    (anyAttemptCard && preparing.length > 0) ||
+    (code === 'E02' && selected.length > 0) ||
+    (code === 'E06' && state.phase === 'open_floor' && otherPlayers.some(p => p.role === 'engineer')) ||
+    (electionCard && campaign && candidateOptions.length > 0) ||
+    (dualCard && (campaign || finalPrep)) ||
+    (['A05', 'A09'].includes(code) && finalPrep) ||
+    (code === 'P03' && ['between_phases', 'extraordinary_window'].includes(state.phase) && state.last_election?.stage === 'DONE') ||
+    (code === 'P09' && state.phase === 'extraordinary_window' && state.seats.length >= 3 && state.last_election?.stage === 'DONE');
+  if (!active) { add(item, 'p', 'Waiting for its play window.', 'muted small'); return; }
+  const minimumGift = {A01: 1, A02: 2, A03: 2, A04: 2, A05: 1, A06: 2, A07: 3, A08: 3, A09: 4}[code];
+  if (minimumGift && state.me.transferable_influence < minimumGift) {
+    add(item, 'p', `Requires ${minimumGift} transferable Influence.`, 'muted small');
+    return;
+  }
+  const form = add(item, 'form', '', 'card-form');
+  let payload = () => ({});
+
+  if (['A01', 'A06', 'A05', 'A09', 'P01'].includes(code)) {
+    if (!otherOptions.length) return;
+    const recipient = selectField(form, code === 'P01' ? 'Bonus-vote recipient' : 'Gift recipient', otherOptions);
+    if (code === 'A01') {
+      const amount = amountField(form, 'Influence', 1, Math.min(3, state.me.transferable_influence));
+      payload = () => ({recipient: recipient.value, amount: Number(amount.value)});
+    } else payload = () => ({recipient: recipient.value});
+  } else if (fundingCard) {
+    const attempt = selectField(form, 'Attempt', attemptOptions(preparing));
+    const recipient = selectField(form, 'Fund Engineer', []);
+    const updateRecipients = () => {
+      const at = preparing.find(entry => String(entry.id) === attempt.value);
+      recipient.replaceChildren();
+      if (!at) return;
+      for (const [id, name] of [[at.a_id, at.a], [at.b_id, at.b]]) {
+        const option = document.createElement('option'); option.value = id; option.textContent = name;
+        recipient.appendChild(option);
+      }
+    };
+    attempt.addEventListener('change', updateRecipients); updateRecipients();
+    const amount = amountField(form, 'Funding Influence', code === 'A07' ? 3 : 2, Math.min(4, state.me.transferable_influence));
+    payload = () => ({attempt_id: Number(attempt.value), recipient: recipient.value, amount: Number(amount.value)});
+  } else if (ownAttemptCard || anyAttemptCard || code === 'E02') {
+    const attempts = code === 'E02' ? selected : ownAttemptCard ? ownPreparing : preparing;
+    const attempt = selectField(form, 'Attempt', attemptOptions(attempts));
+    payload = () => ({attempt_id: Number(attempt.value)});
+  } else if (code === 'E06') {
+    const engineers = otherPlayers.filter(player => player.role === 'engineer');
+    const partner = selectField(form, 'Willing Engineer', engineers.map(player => [player.id, player.name]));
+    const goal = selectField(form, 'Direction', [['ready', 'Ignition'], ['not_ready', 'Continuity']]);
+    payload = () => ({partner: partner.value, goal: goal.value});
+  } else if (['A03', 'A08', 'P06'].includes(code)) {
+    const candidate = selectField(form, 'Candidate', candidateOptions);
+    payload = () => ({candidate: candidate.value});
+  } else if (code === 'P04') {
+    if (!state.ballot?.my_endorsee) { add(form, 'p', 'Stand for this seat before proposing a coalition.', 'muted small'); return; }
+    const others = candidateOptions.filter(([id]) => id !== state.me.id);
+    if (!others.length) return;
+    const candidate = selectField(form, 'Willing candidate', others);
+    payload = () => ({candidate: candidate.value});
+  } else if (['P02', 'P05'].includes(code)) {
+    const target = selectField(form, 'Target player', rosterOptions);
+    payload = () => ({target: target.value});
+  } else if (code === 'P07') {
+    const target = selectField(form, 'Target player', rosterOptions);
+    const destination = selectField(form, 'Redirect to', campaign ? candidateOptions : [['red', 'Ignition'], ['blue', 'Continuity']]);
+    payload = () => ({target: target.value, destination: destination.value});
+  } else if (code === 'P08') {
+    const fields = [];
+    for (let i = 0; i < 3; i++) {
+      const recipient = selectField(form, `Recipient ${i + 1}`, [['', 'None'], ...rosterOptions]);
+      const amount = amountField(form, 'Votes', 1, 3);
+      fields.push([recipient, amount]);
+    }
+    payload = () => {
+      const recipients = {};
+      for (const [recipient, amount] of fields) if (recipient.value) recipients[recipient.value] = (recipients[recipient.value] || 0) + Number(amount.value);
+      return {recipients};
+    };
+  } else if (code === 'P09') {
+    const seats = state.seats.map((id, index) => [String(index), `${index + 1}: ${state.roster.find(player => player.id === id)?.name || id}`]);
+    const challengers = state.roster.filter(player => player.role === 'politician' && !state.seats.includes(player.id));
+    if (!challengers.length) return;
+    const seat = selectField(form, 'Occupied seat', seats);
+    const challenger = selectField(form, 'Willing challenger', challengers.map(player => [player.id, player.name]));
+    payload = () => ({seat: Number(seat.value), challenger: challenger.value});
+  }
+  const submit = add(form, 'button', 'Play card', 'button primary');
+  submit.type = 'submit';
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    send('play_card', {card_id: card.id, args: payload()});
+  });
+}
+
+let lastCards;
+function renderCards(state) {
+  const signature = JSON.stringify([state.cards, state.card_choices, state.blackmail, state.coalitions, state.extraordinary_requests, state.audits, state.intel, state.open_attempts, state.ballot, state.last_election, state.seats, state.phase, state.me.transferable_influence, state.roster]);
+  if (signature === lastCards) return;
+  lastCards = signature;
+  $('cards-panel').hidden = !state.cards.length && !state.card_choices.length && !state.blackmail.length && !state.coalitions.length && !state.extraordinary_requests.length && !state.audits.length && !state.intel.length;
+  $('card-count').textContent = `${state.cards.length} available`;
+  const choices = $('card-choices');
+  choices.replaceChildren();
+  for (const choice of state.card_choices) {
+    const item = add(choices, 'div', '', 'puzzle-clue');
+    add(item, 'h3', `Choose a reward · ${choice.source}`);
+    for (const option of choice.options) {
+      add(item, 'p', `${option.code} ${option.name}: ${option.text}`, 'small');
+      button(item, `Keep ${option.code}`, () => send('choose_card', {choice_id: choice.id, code: option.code}), 'button small-button');
+    }
+  }
+  for (const request of state.blackmail) {
+    const item = add(choices, 'div', '', 'puzzle-clue');
+    add(item, 'h3', 'Blackmail Dossier: choose a consequence');
+    button(item, 'Take the ballot penalty', () => send('respond_blackmail', {play_id: request.id}), 'button small-button');
+    for (const card of state.cards) button(item, `Discard ${card.code}`, () => send('respond_blackmail', {play_id: request.id, discard_card: card.id}), 'button small-button');
+  }
+  for (const request of state.coalitions) {
+    const item = add(choices, 'div', '', 'puzzle-clue');
+    add(item, 'h3', `${request.owner} asks you to withdraw in a Coalition Ticket.`);
+    button(item, 'Agree', () => send('respond_coalition', {request_id: request.id, accept: true}), 'button small-button primary');
+    button(item, 'Decline', () => send('respond_coalition', {request_id: request.id, accept: false}), 'button small-button');
+  }
+  for (const request of state.extraordinary_requests) {
+    const item = add(choices, 'div', '', 'puzzle-clue');
+    add(item, 'h3', `${request.owner} asks you to challenge Seat ${request.seat + 1}.`);
+    button(item, 'Agree', () => send('respond_extraordinary', {request_id: request.id, accept: true}), 'button small-button primary');
+    button(item, 'Decline', () => send('respond_extraordinary', {request_id: request.id, accept: false}), 'button small-button');
+  }
+  for (const audit of state.audits) {
+    const totals = Object.entries(audit.totals).map(([id, score]) => `${state.roster.find(player => player.id === id)?.name || id}: ${score}`).join(' · ');
+    add(choices, 'p', `Private audit, election ${audit.seat + 1}: ${totals || 'No ballots'}`, 'puzzle-clue');
+  }
+  for (const intel of state.intel) add(choices, 'p', `Silent Partner: other Aristocrats who gave ${intel.recipient} Influence: ${intel.givers.join(', ') || 'none recorded'}.`, 'puzzle-clue');
+  const target = $('cards');
+  target.replaceChildren();
+  for (const card of state.cards) {
+    const item = add(target, 'article', '', 'action-card');
+    add(item, 'span', `${card.code} · Tier ${card.tier}`, 'eyebrow');
+    add(item, 'h3', card.name);
+    add(item, 'p', card.window, 'accent-line small');
+    add(item, 'p', card.text, 'muted small');
+    renderCardForm(item, card, state);
+  }
+}
+
 let lastEngineerKey;
 function renderEngineer(state) {
   const partners = state.roster.filter(player => player.role === 'engineer' && player.id !== state.me.id);
@@ -133,8 +325,31 @@ function renderAttempt(attempt) {
   if (!attempt) return;
   add(target, 'p', `${attempt.partner} · ${title(attempt.goal)} · ${title(attempt.status)}`, 'accent-line');
   if (attempt.can_accept) button(target, 'Accept attempt', () => send('accept_attempt', {attempt_id: attempt.id}), 'button primary');
+  if (attempt.can_cancel) button(target, attempt.can_accept ? 'Decline' : 'Cancel invitation', () => send('decline_attempt', {attempt_id: attempt.id}), 'button');
+  if (attempt.status === 'PREPARING') {
+    add(target, 'p', `Funding committed: ${attempt.funding} / ${attempt.funding_limit}. Choose the puzzle category after funding and before the timer.`, 'muted');
+    if (attempt.funding_available > 0 && attempt.funding < attempt.funding_limit) {
+      const form = add(target, 'form', '', 'form-grid compact');
+      const amount = document.createElement('input');
+      amount.type = 'number'; amount.min = '1';
+      amount.max = String(Math.min(attempt.funding_available, attempt.funding_limit - attempt.funding));
+      amount.value = '1'; amount.setAttribute('aria-label', 'Influence to commit');
+      form.appendChild(amount);
+      const submit = add(form, 'button', 'Commit funding', 'button');
+      submit.type = 'submit';
+      form.addEventListener('submit', event => { event.preventDefault(); send('commit_funding', {attempt_id: attempt.id, amount: Number(amount.value)}); });
+    }
+    button(target, 'Choose puzzle category', () => send('select_category', {attempt_id: attempt.id}), 'button primary');
+  }
+  if (attempt.status === 'SELECTED') {
+    add(target, 'p', `${title(attempt.minigame)} · Tier ${attempt.difficulty}. Start the timer when both Engineers are ready.`, 'muted');
+    button(target, 'Start timer', () => send('begin_attempt', {attempt_id: attempt.id}), 'button primary');
+  }
   if (attempt.status !== 'ACTIVE' || !attempt.round_view) return;
   const view = attempt.round_view;
+  add(target, 'p', `${title(attempt.minigame)} · Tier ${attempt.difficulty}`, 'muted small');
+  const timer = add(target, 'p', '', 'accent-line');
+  timer.id = 'attempt-timer';
   add(target, 'p', view.objective);
   add(target, 'p', view.submission, 'muted');
   if (view.target) add(target, 'div', view.target, 'puzzle-clue');
@@ -169,41 +384,59 @@ function renderAttempt(attempt) {
 let lastBallot;
 function renderBallot(state) {
   $('ballot-panel').hidden = !state.ballot;
-  const signature = JSON.stringify([state.ballot, state.me.influence]);
+  const signature = JSON.stringify(state.ballot);
   if (signature === lastBallot) return;
   lastBallot = signature;
   if (!state.ballot) return;
-  $('ballot-title').textContent = `Seat ${state.ballot.seat + 1} vote`;
+  $('ballot-title').textContent = state.ballot.extraordinary ?
+    `Extraordinary challenge · Seat ${state.ballot.challenged_seat + 1}` :
+    `Seat ${state.ballot.seat + 1} · ${title(state.ballot.stage)}`;
+  $('ballot-help').textContent = state.ballot.stage === 'CAMPAIGN' ?
+    'Eligible Politicians may stand by publicly naming a player to endorse.' :
+    state.ballot.stage === 'RUNOFF' ? 'Only Politicians vote in this one-vote runoff.' :
+    `Your ballot has ${state.ballot.my_weight} votes before card modifiers. Influence is included automatically and is not spent.`;
   const candidates = $('candidates');
   candidates.replaceChildren();
   for (const candidate of state.ballot.candidates) {
-    const selected = state.ballot.my_vote === candidate.id;
-    button(candidates, `${candidate.name}${selected ? ' ✓' : ''}`, () => send('vote', {candidate: candidate.id}), selected ? 'button selected' : 'button');
+    const label = `${candidate.name} endorses ${candidate.endorsee}`;
+    if (state.ballot.stage === 'CAMPAIGN' || (state.ballot.stage === 'RUNOFF' && state.me.role !== 'politician')) {
+      add(candidates, 'span', label, 'badge');
+    } else {
+      const selected = state.ballot.my_vote === candidate.id;
+      button(candidates, `${label}${selected ? ' ✓' : ''}`, () => send('vote', {candidate: candidate.id}), selected ? 'button selected' : 'button');
+    }
   }
-  const backing = $('backing-controls');
-  backing.replaceChildren();
-  if (!state.me.influence || !state.ballot.candidates.length) return;
-  add(backing, 'p', 'Spend influence to add points to a candidate. Spent influence becomes their backing.', 'muted small');
-  const form = add(backing, 'form', '', 'form-grid compact');
+  const nomination = $('nomination');
+  nomination.replaceChildren();
+  if (state.ballot.stage !== 'CAMPAIGN' || !state.ballot.eligible_to_nominate) return;
+  const others = state.roster.filter(player => player.id !== state.me.id);
+  if (!others.length) return;
+  add(nomination, 'p', state.ballot.my_endorsee ? `Currently endorsing ${state.roster.find(player => player.id === state.ballot.my_endorsee)?.name}. You may change this before voting opens.` : 'Stand for this seat by naming an endorsee.', 'muted small');
+  const form = add(nomination, 'form', '', 'form-grid compact');
   const select = document.createElement('select');
-  select.setAttribute('aria-label', 'Candidate to back');
-  for (const candidate of state.ballot.candidates) {
+  select.setAttribute('aria-label', 'Player to endorse');
+  for (const player of others) {
     const option = document.createElement('option');
-    option.value = candidate.id;
-    option.textContent = candidate.name;
+    option.value = player.id; option.textContent = player.name;
     select.appendChild(option);
   }
+  if (state.ballot.my_endorsee) select.value = state.ballot.my_endorsee;
   form.appendChild(select);
-  const amount = document.createElement('input');
-  amount.type = 'number'; amount.min = '1'; amount.max = String(state.me.influence); amount.value = '1';
-  amount.setAttribute('aria-label', 'Influence to spend');
-  form.appendChild(amount);
-  const submit = add(form, 'button', 'Back candidate', 'button');
+  const submit = add(form, 'button', 'Stand for seat', 'button primary');
   submit.type = 'submit';
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    send('cast_influence', {candidate: select.value, amount: Number(amount.value)});
-  });
+  form.addEventListener('submit', event => { event.preventDefault(); send('nominate', {endorsee: select.value}); });
+}
+
+function renderCommitteeVote(state) {
+  const visible = state.final_vote_open && state.committee_member;
+  $('committee-vote-panel').hidden = !visible;
+  if (!visible) return;
+  const target = $('committee-options');
+  target.replaceChildren();
+  for (const team of ['red', 'blue']) {
+    const selected = state.my_committee_vote === team;
+    button(target, `${title(team)}${selected ? ' ✓' : ''}`, () => send('committee_vote', {team}), `button team-choice ${team}${selected ? ' selected' : ''}`);
+  }
 }
 
 function renderFinal(state) {
@@ -215,20 +448,20 @@ function renderFinal(state) {
     const selected = state.my_final_vote === team;
     button(target, `${title(team)}${selected ? ' ✓' : ''}`, () => send('final_vote', {team}), `button team-choice ${team}${selected ? ' selected' : ''}`);
   }
-  $('final-choice').textContent = state.my_final_vote ? `Your current vote: ${title(state.my_final_vote)}` : 'You have not voted yet.';
+  $('final-choice').textContent = `${state.my_final_vote ? `Your current vote: ${title(state.my_final_vote)}.` : 'You have not voted yet.'} Your strength before hostile card changes: ${state.my_final_weight}.`;
 }
 
 let lastOfferForm;
 function renderOffers(state) {
-  $('offers-panel').hidden = state.phase !== 'open_floor';
-  if (state.phase !== 'open_floor') return;
+  $('offers-panel').hidden = !['open_floor', 'between_phases', 'extraordinary_window', 'investigation'].includes(state.phase);
+  if ($('offers-panel').hidden) return;
   const others = state.roster.filter(player => player.id !== state.me.id);
-  const formKey = `${state.me.influence}:${others.map(player => `${player.id}:${player.name}`).join('|')}`;
+  const formKey = `${state.me.transferable_influence}:${others.map(player => `${player.id}:${player.name}`).join('|')}`;
   if (formKey !== lastOfferForm) {
     lastOfferForm = formKey;
     const area = $('offer-form-area');
     area.replaceChildren();
-    if (state.me.influence > 0 && others.length) {
+    if (state.me.transferable_influence > 0 && others.length) {
       add(area, 'p', 'Offer influence to another player. They can accept or decline it.', 'muted small');
       const form = add(area, 'form', '', 'form-grid compact');
       const recipient = document.createElement('select');
@@ -241,7 +474,7 @@ function renderOffers(state) {
       }
       form.appendChild(recipient);
       const amount = document.createElement('input');
-      amount.type = 'number'; amount.min = '1'; amount.max = String(state.me.influence); amount.value = '1';
+      amount.type = 'number'; amount.min = '1'; amount.max = String(state.me.transferable_influence); amount.value = '1';
       amount.setAttribute('aria-label', 'Influence to offer');
       form.appendChild(amount);
       const submit = add(form, 'button', 'Send offer', 'button');
@@ -272,13 +505,18 @@ socket.on('player_state', state => {
   $('join').hidden = true;
   $('game').hidden = false;
   $('player-name').textContent = state.me.name || 'Player';
-  $('phase-pill').textContent = title(state.phase);
+  $('phase-pill').textContent = state.phase === 'open_floor' ? `Working phase ${state.working_phase}` : title(state.phase);
   $('phase-help').textContent = phaseText[state.phase] || '';
   $('my-role').textContent = title(state.me.role);
   $('my-team').textContent = title(state.me.team);
   $('my-team').className = state.me.team || '';
   $('my-influence').textContent = state.me.influence;
-  $('my-backing').textContent = state.me.backing;
+  $('my-card-count').textContent = state.cards.length;
+  $('public-result').hidden = !state.result;
+  if (state.result) {
+    $('public-winner').textContent = `${title(state.result.winner)} wins`;
+    $('public-electors').textContent = `Device: ${title(state.result.bomb)} · Committee: ${title(state.result.committee)} · Mandate: ${title(state.result.final)}`;
+  }
   $('selection').hidden = state.phase !== 'selection';
   const savedSelection = `${state.me.role || ''}:${state.me.team || ''}`;
   if (state.phase === 'selection' && state.me.role && savedSelection !== lastSavedSelection) {
@@ -287,9 +525,13 @@ socket.on('player_state', state => {
   }
   lastSavedSelection = savedSelection;
   renderRoster(state);
+  renderCards(state);
   renderEngineer(state);
   renderAttempt(state.attempt);
+  const timer = $('attempt-timer');
+  if (timer && state.attempt?.deadline) timer.textContent = `${Math.max(0, Math.ceil(state.attempt.deadline - Date.now() / 1000))} seconds remaining`;
   renderBallot(state);
+  renderCommitteeVote(state);
   renderFinal(state);
   renderOffers(state);
 });

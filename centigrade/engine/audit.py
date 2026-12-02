@@ -42,7 +42,7 @@ def election_view(game,seat):
     if seat>=len(game.state.seat_votes): return {"ballots":[],"influence":[],"tally":{}}
     v=game.state.seat_votes[seat]
     from .committee import tally
-    return {"ballots":[{"voter":k,"candidate":c} for k,c in v.ballots.items()],"influence":[{"voter":a,"candidate":b,"amount":n} for a,b,n in v.backing],"tally":tally(v),"winner":v.winner}
+    return {"stage":v.stage,"extraordinary":v.extraordinary,"challenged_seat":v.challenged_seat,"endorsements":dict(v.endorsements),"withdrawn":list(v.withdrawn),"ballots":[{"voter":k,"candidate":c} for k,c in v.ballots.items()],"runoff_ballots":[{"voter":k,"candidate":c} for k,c in v.runoff_ballots.items()],"weights":dict(v.weights),"tally":tally(v),"winner":v.winner,"base_totals":dict(v.base_totals),"final_totals":dict(v.final_totals)}
 
 def host_log(game):
     return [{"id":ev.id,"type":ev.type,"actor":ev.actor,"data":ev.data,"voided":ev.voided,"skipped":ev.id in game.state.skipped} for ev in game.events]

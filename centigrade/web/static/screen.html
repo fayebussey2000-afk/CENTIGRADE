@@ -1,1 +1,28 @@
-<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Centigrade Screen</title><link rel="stylesheet" href="/static/app.css"></head><body><main><div id="bomb">BOMB</div><div id="seats"></div><div id="ticker"></div></main><script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script><script>const socket=io();socket.emit('join_screen');socket.on('public',d=>{bomb.style.filter='brightness('+Math.max(.4,1+d.readiness*.15)+')';seats.textContent=d.seats.map(s=>s.name).join(' • ');ticker.textContent=d.latest_attempt?((d.latest_attempt.names||[]).join(' + ')+' • '+d.latest_attempt.status+' • '+(d.latest_attempt.outcome||'')):'No attempt'})</script></body></html>
+<!doctype html>
+<html lang="en">
+<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Centigrade Screen</title><link rel="stylesheet" href="/static/app.css"></head>
+<body><main class="screen-shell"><p class="eyebrow">Centigrade / Public device</p><h1>Device score</h1><div id="bomb" class="screen-score">0</div><h2>Subcommittee</h2><div id="seats" class="screen-seats">No seats elected</div><p id="ticker" class="screen-ticker">No attempt yet</p><div id="elections"></div><h2 id="winner"></h2></main>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>
+const socket = io();
+socket.on('connect', () => socket.emit('join_screen'));
+socket.on('public', data => {
+  document.getElementById('bomb').textContent = data.readiness;
+  document.getElementById('seats').textContent = data.seats.length ? data.seats.map(seat => seat.name).join(' · ') : 'No seats elected';
+  const attempt = data.latest_attempt;
+  document.getElementById('ticker').textContent = attempt ?
+    `${(attempt.names || []).join(' + ')} ${attempt.status}${attempt.movement === null ? '' : ` · Movement ${attempt.movement > 0 ? '+' : ''}${attempt.movement}`}${attempt.revealed_cards.map(card => ` · ${card.player} played ${card.card}`).join('')}` : 'No attempt yet';
+  const elections = document.getElementById('elections');
+  elections.replaceChildren();
+  for (const election of data.elections) {
+    const line = document.createElement('p');
+    const endorsements = election.endorsements.map(item => `${item.candidate} endorses ${item.endorsee}${item.withdrawn ? ' (withdrawn)' : ''}`).join(' · ');
+    const totals = election.totals ? Object.entries(election.totals).map(([name, score]) => `${name}: ${score}`).join(' · ') : '';
+    line.textContent = `${election.extraordinary ? 'Extraordinary election' : `Seat ${election.seat + 1}`} · ${endorsements}${election.winner ? ` · Winner: ${election.winner} · ${totals}` : ''}`;
+    elections.appendChild(line);
+  }
+  document.getElementById('winner').textContent = data.result ? `${data.result.winner.toUpperCase()} wins · Device ${data.result.bomb} · Committee ${data.result.committee} · Mandate ${data.result.final}` : '';
+});
+</script>
+</body>
+</html>

@@ -17,7 +17,7 @@ def test_no_caps():
  g=make_started_game([(Role.ARISTOCRAT,Team.RED)]*20); assert g.state.phase==Phase.OPEN_FLOOR
 def test_start_readiness():
  g=make_started_game([(Role.ENGINEER,Team.RED)]*6+[(Role.ENGINEER,Team.BLUE)]*4)
- assert g.state.readiness==-1.0
+ assert g.state.readiness==0.0
 def test_replay():
  g=make_started_game([(Role.ENGINEER,Team.RED)]*2)
  assert reduce(g.config,g.events).players==g.state.players

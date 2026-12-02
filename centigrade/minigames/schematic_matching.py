@@ -9,7 +9,7 @@ class SchematicMatching:
             f"{spec['dot']} side."
         )
 
-    def new_round(self, rng):
+    def new_round(self, rng, tier=1):
         target = {
             "outer": rng.choice(["triangle", "hexagon"]),
             "inner": rng.choice(["circle", "square outline"]),
@@ -23,8 +23,12 @@ class SchematicMatching:
             "gap": {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}[target["gap"]],
             "dot": {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}[target["dot"]],
         }
-        for field in rng.sample(list(changes), 3):
-            variants.append({**target, field: changes[field]})
+        decoys = [{**target, field: value} for field, value in changes.items()]
+        decoys.extend([
+            {**target, "gap": changes["gap"], "dot": changes["dot"]},
+            {**target, "outer": changes["outer"], "inner": changes["inner"]},
+        ])
+        variants.extend(rng.sample(decoys, 2 + max(1, min(tier, 3))))
         rng.shuffle(variants)
         alternatives = [
             {"code": f"S{i + 1}", "description": self.describe(spec)}

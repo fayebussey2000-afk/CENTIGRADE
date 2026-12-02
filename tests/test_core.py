@@ -9,20 +9,33 @@ def test_influence_and_bomb():
  oid=g.offer_influence('p1','p2',3); assert g.state.players['p1'].influence==2
  g.accept_offer('p2',oid); assert g.state.players['p2'].influence==3
  aid=g.start_attempt('p2','p3',Goal.READY); g.accept_attempt('p3',aid)
+ g.select_category('p2',aid); g.begin_attempt('p2',aid)
  before=g.state.readiness; g.finish_attempt(aid,True); assert g.state.readiness==before+g.config.bomb_step
 
 def test_timeout():
  c=FakeClock(); g=make_started_game([(Role.ENGINEER,Team.RED),(Role.ENGINEER,Team.BLUE)],clock=c)
  aid=g.start_attempt('p1','p2',Goal.READY); g.accept_attempt('p2',aid)
+ g.select_category('p1',aid); g.begin_attempt('p1',aid)
  c.advance(301); g.tick(); assert g.state.attempts[aid].outcome==Outcome.FAILURE
+
+
+def test_declined_invitation_does_not_use_attempt_allocation():
+ g=make_started_game([(Role.ENGINEER,Team.RED),(Role.ENGINEER,Team.BLUE)])
+ aid=g.start_attempt('p1','p2',Goal.READY)
+ g.decline_attempt('p2',aid)
+ assert g.state.attempts[aid].voided
+ assert g.start_attempt('p1','p2',Goal.READY) != aid
 
 def test_committee_and_finale():
  g=make_started_game([(Role.POLITICIAN,Team.RED),(Role.POLITICIAN,Team.BLUE),(Role.ARISTOCRAT,Team.RED),(Role.ENGINEER,Team.BLUE)])
  g.offer_influence('p3','p3',1) if False else None
- g.open_seat_vote(HOST); g.cast_vote('p4','p1'); g.cast_influence('p3','p1',5)
- assert g.state.players['p3'].influence==0
+ g.open_seat_vote(HOST); g.nominate('p1','p3'); g.nominate('p2','p4'); g.begin_seat_vote(HOST)
+ g.cast_vote('p4','p1'); g.cast_vote('p3','p1')
+ assert g.state.players['p3'].influence==5
  w=g.close_seat_vote(HOST); assert w=='p1' and g.state.seats==['p1']
- g.end_open_floor(HOST); assert g.state.phase==Phase.FINAL_VOTE
+ g.end_open_floor(HOST); assert g.state.phase==Phase.FINAL_PREPARING
+ g.open_final_vote(HOST)
+ g.cast_committee_vote('p1',Team.RED)
  g.cast_final_vote('p1',Team.RED); g.cast_final_vote('p2',Team.BLUE); g.cast_final_vote('p3',Team.RED); g.cast_final_vote('p4',Team.BLUE)
  r=g.close_final_vote(HOST); assert r is not None
 

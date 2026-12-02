@@ -20,9 +20,8 @@ class Game:
     def _append(self, typ, actor, data=None):
         eid = len(self.events) + 1
         ev = Event(eid, typ, actor, data or {}, self.clock(), False)
+        trial = reduce(self.config, [*self.events, ev])
         self.events.append(ev)
-        trial = reduce(self.config, self.events)
-        # Only append commands should be valid; callers validate first.
         self._state = trial
         return eid
 
@@ -67,6 +66,7 @@ class Game:
         blue = sum(p.team == Team.BLUE for p in self.state.players.values() if p.team)
         readiness = -self.config.bomb_start_factor * (red-blue)
         self._append("selection_closed", host, {"readiness": readiness})
+        _cards.deal(self)
 
     def set_role(self, host, pid, role):
         if pid not in self.state.players: raise RuleError("Unknown player")
@@ -75,6 +75,18 @@ class Game:
     def set_team(self, host, pid, team):
         if pid not in self.state.players: raise RuleError("Unknown player")
         self._append("set_team", host, {"id": pid, "team": Team(team).value})
+
+    def begin_next_phase(self, host):
+        if self.state.phase != Phase.BETWEEN_PHASES:
+            raise RuleError("No next working phase is ready")
+        self._append("working_phase_begun", host, {})
+
+    def open_investigation(self, host):
+        if self.state.phase != Phase.EXTRAORDINARY_WINDOW:
+            raise RuleError("The investigation window is not ready")
+        if self.state.seat_votes[-1].stage != "DONE" or self.state.pending_extraordinary:
+            raise RuleError("Finish the extraordinary election decision first")
+        self._append("investigation_opened", host, {})
 
 # Lobby handlers
 
@@ -107,8 +119,21 @@ def selection_closed(state, ev):
             p.influence += state.config.influence_per_aristocrat
 register("selection_closed", selection_closed)
 
+def working_phase_begun(state, ev):
+    if state.phase != Phase.BETWEEN_PHASES: raise InvalidEvent
+    state.working_phase += 1
+    state.phase = Phase.OPEN_FLOOR
+register("working_phase_begun", working_phase_begun)
+
+def investigation_opened(state, ev):
+    if state.phase != Phase.EXTRAORDINARY_WINDOW or state.seat_votes[-1].stage != "DONE": raise InvalidEvent
+    state.phase = Phase.INVESTIGATION
+register("investigation_opened", investigation_opened)
+
 # Import domain handlers and expose their commands
 from . import influence as _influence
+from . import cards as _cards
+from . import card_play as _card_play
 from . import bomb as _bomb
 from . import committee as _committee
 from . import finale as _finale
@@ -118,16 +143,29 @@ from . import audit as _audit
 Game.offer_influence = _influence.offer_influence
 Game.accept_offer = _influence.accept_offer
 Game.decline_offer = _influence.decline_offer
+Game.choose_card = _cards.choose_card
+Game.play_card = _card_play.play_card
+Game.respond_blackmail = _card_play.respond_blackmail
+Game.respond_coalition = _card_play.respond_coalition
+Game.respond_extraordinary = _card_play.respond_extraordinary
 Game.start_attempt = _bomb.start_attempt
 Game.accept_attempt = _bomb.accept_attempt
+Game.decline_attempt = _bomb.decline_attempt
+Game.commit_funding = _bomb.commit_funding
+Game.select_category = _bomb.select_category
+Game.begin_attempt = _bomb.begin_attempt
 Game.finish_attempt = _bomb.finish_attempt
 Game.tick = _bomb.tick
 Game.submit_attempt = _bomb.submit_attempt
 Game.open_seat_vote = _committee.open_seat_vote
+Game.nominate = _committee.nominate
+Game.begin_seat_vote = _committee.begin_seat_vote
 Game.cast_vote = _committee.cast_vote
 Game.cast_influence = _committee.cast_influence
 Game.close_seat_vote = _committee.close_seat_vote
+Game.cast_committee_vote = _committee.cast_committee_vote
 Game.end_open_floor = _finale.end_open_floor
+Game.open_final_vote = _finale.open_final_vote
 Game.cast_final_vote = _finale.cast_final_vote
 Game.close_final_vote = _finale.close_final_vote
 Game.result = lambda self: self.state.result

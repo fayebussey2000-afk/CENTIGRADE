@@ -14,6 +14,14 @@ def test_replacement_registry_and_shared_instructions():
         assert views["a"]["submission"] == views["b"]["submission"]
 
 
+def test_higher_tiers_increase_puzzle_size():
+    for tier in (1, 2, 3):
+        rng = random.Random(9)
+        assert len(REGISTRY["schematic_matching"].new_round(rng, tier)["alternatives"]) == tier + 3
+        assert REGISTRY["route_finding"].new_round(random.Random(9), tier)["size"] == tier + 3
+        assert len(REGISTRY["procedure_sequencing"].new_round(random.Random(9), tier)["operations"]) == tier + 4
+
+
 def test_schematic_has_one_match_and_private_clues():
     game = REGISTRY["schematic_matching"]
     for seed in range(20):

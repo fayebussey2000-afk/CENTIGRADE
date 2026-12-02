@@ -1,22 +1,23 @@
 class ProcedureSequencing:
     name = "procedure_sequencing"
-    operations = ["Purge", "Align", "Seal", "Charge", "Test"]
+    operations = ["Purge", "Align", "Seal", "Charge", "Test", "Vent", "Calibrate"]
 
-    def new_round(self, rng):
-        order = rng.sample(self.operations, len(self.operations))
+    def new_round(self, rng, tier=1):
+        operations = self.operations[:4 + max(1, min(tier, 3))]
+        order = rng.sample(operations, len(operations))
         rules = [f"{order[i + 1]} immediately follows {order[i]}."
                  for i in range(len(order) - 1)]
         return {
-            "operations": list(self.operations),
+            "operations": list(operations),
             "order": order,
-            "a_rules": [f"{order[0]} is first.", rules[0], rules[2]],
-            "b_rules": [rules[1], rules[3]],
+            "a_rules": [f"{order[0]} is first."] + rules[::2],
+            "b_rules": rules[1::2],
         }
 
     def views(self, round):
         common = {
             "objective": "Share your ordering rules and put every operation in a sequence satisfying all of them.",
-            "submission": "Submit all five operations, separated by commas (for example, Purge, Align, Seal, Charge, Test).",
+            "submission": "Submit every listed operation once, separated by commas (for example, Purge, Align, Seal, Charge, Test).",
             "operations": round["operations"],
         }
         return {

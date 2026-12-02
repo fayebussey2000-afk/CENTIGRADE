@@ -1,74 +1,253 @@
-from collections import defaultdict
-from .types import *
-from .events import register
+"""Public nominations, private weighted ballots, and one Politician runoff."""
 
-def tally(vote):
-    totals=defaultdict(int)
-    for candidate in vote.ballots.values(): totals[candidate]+=1
-    for voter,candidate,amount in vote.backing: totals[candidate]+=amount
+from collections import defaultdict
+
+from .events import register
+from .types import InvalidEvent, Phase, Role, RuleError, SeatVote, Team
+
+
+def _eligible(state):
+    return [pid for pid, player in state.players.items()
+            if player.role == Role.POLITICIAN and pid not in state.seats]
+
+
+def _active_candidates(vote):
+    return [pid for pid in vote.endorsements if pid not in vote.withdrawn]
+
+
+def base_tally(vote):
+    totals = defaultdict(int, {candidate: 0 for candidate in _active_candidates(vote)})
+    for voter, candidate in vote.ballots.items():
+        totals[candidate] += vote.weights.get(voter, 0)
     return dict(totals)
 
-def open_seat_vote(self,host):
-    if self.state.phase != Phase.OPEN_FLOOR: raise RuleError("Seat voting not open")
-    eligible=[pid for pid,p in self.state.players.items() if p.role==Role.POLITICIAN and pid not in self.state.seats]
-    if not eligible: raise RuleError("No eligible politicians")
-    if len(self.state.seats)>=self.config.committee_seats: raise RuleError("Committee full")
-    if any(v.open for v in self.state.seat_votes): raise RuleError("Seat vote already open")
-    self._append("seat_vote_opened",host,{"seat":len(self.state.seats)})
 
-def cast_vote(self,voter,candidate):
-    if not self.state.seat_votes or not self.state.seat_votes[-1].open: raise RuleError("No open seat vote")
-    if voter not in self.state.players or candidate not in self.state.players: raise RuleError("Unknown player")
-    if self.state.players[candidate].role!=Role.POLITICIAN: raise RuleError("Candidate is not politician")
-    if candidate in self.state.seats: raise RuleError("Politician already seated")
-    self._append("seat_ballot",voter,{"seat":len(self.state.seats),"candidate":candidate})
+def tally(vote):
+    if vote.stage == "RUNOFF":
+        totals = defaultdict(int, {candidate: 0 for candidate in vote.runoff_candidates})
+        for candidate in vote.runoff_ballots.values():
+            totals[candidate] += 1
+        return dict(totals)
+    totals = defaultdict(int, {candidate: 0 for candidate in _active_candidates(vote)})
+    grants = defaultdict(int)
+    protections = set()
+    for effect in vote.effects:
+        code = effect["code"]
+        if code == "P01":
+            grants[effect["recipient"]] += 2
+        elif code == "P08":
+            for pid, amount in effect["recipients"].items():
+                grants[pid] += amount
+        elif code in ("A03", "A08"):
+            totals[effect["candidate"]] += 2 if code == "A03" else 6
+        elif code == "P06":
+            protections.update(voter for voter, candidate in vote.ballots.items()
+                               if candidate == effect["candidate"])
+    for voter, candidate in vote.ballots.items():
+        weight = vote.weights.get(voter, 0) + grants[voter]
+        if weight <= 0:
+            continue
+        redirected = defaultdict(int)
+        if voter not in protections:
+            for effect in vote.effects:
+                if effect.get("target") != voter:
+                    continue
+                code = effect["code"]
+                if code == "P02":
+                    weight = max(1, weight - 2)
+                elif code == "P05" and effect.get("penalty", True):
+                    weight = max(1, weight - 4)
+                elif code == "P07" and effect["destination"] != candidate:
+                    moved = min(4, max(0, weight - 1))
+                    weight -= moved
+                    redirected[effect["destination"]] += moved
+        totals[candidate] += weight
+        for destination, amount in redirected.items():
+            totals[destination] += amount
+    return dict(totals)
 
-def cast_influence(self,voter,candidate,amount):
-    if not self.state.seat_votes or not self.state.seat_votes[-1].open: raise RuleError("No open seat vote")
-    p=self.state.players.get(voter); c=self.state.players.get(candidate)
-    if not p or not c: raise RuleError("Unknown player")
-    if c.role!=Role.POLITICIAN or candidate in self.state.seats: raise RuleError("Invalid candidate")
-    if amount<=0 or p.influence<amount: raise RuleError("Insufficient influence")
-    self._append("seat_influence",voter,{"seat":len(self.state.seats),"candidate":candidate,"amount":amount})
 
-def close_seat_vote(self,host):
-    if not self.state.seat_votes or not self.state.seat_votes[-1].open: raise RuleError("No open seat vote")
-    totals=tally(self.state.seat_votes[-1])
-    if not totals:
-        eligible=[pid for pid,p in self.state.players.items() if p.role==Role.POLITICIAN and pid not in self.state.seats]
-        if not eligible: raise RuleError("No eligible politicians")
-        winner=self.rng.choice(sorted(eligible))
+def open_seat_vote(self, host):
+    if self.state.phase != Phase.OPEN_FLOOR:
+        raise RuleError("Seat voting is not open")
+    if len(self.state.seats) != self.state.working_phase - 1:
+        raise RuleError("This working phase already held its election")
+    if any(at.status in ("PENDING", "PREPARING", "SELECTED", "ACTIVE") for at in self.state.attempts.values()):
+        raise RuleError("Finish open engineering attempts before the election")
+    if len(self.state.seats) >= self.config.committee_seats:
+        raise RuleError("Committee is full")
+    if not _eligible(self.state):
+        raise RuleError("No eligible Politicians")
+    if self.state.seat_votes and self.state.seat_votes[-1].stage != "DONE":
+        raise RuleError("Finish the current election first")
+    self._append("seat_vote_opened", host, {"seat": len(self.state.seats)})
+
+
+def nominate(self, candidate, endorsee):
+    vote = self.state.seat_votes[-1] if self.state.seat_votes else None
+    if not vote or vote.stage != "CAMPAIGN":
+        raise RuleError("No campaign is open")
+    if candidate not in _eligible(self.state) or (vote.extraordinary and candidate != vote.challenger):
+        raise RuleError("Only unelected Politicians may stand")
+    if endorsee not in self.state.players or endorsee == candidate or self.state.players[endorsee].role is None:
+        raise RuleError("Choose another player to endorse")
+    self._append("candidate_nominated", candidate, {"endorsee": endorsee})
+
+
+def begin_seat_vote(self, host):
+    vote = self.state.seat_votes[-1] if self.state.seat_votes else None
+    if not vote or vote.stage != "CAMPAIGN":
+        raise RuleError("No campaign is open")
+    if not _active_candidates(vote) or (vote.extraordinary and vote.challenger not in vote.endorsements):
+        raise RuleError("At least one Politician must stand and name an endorsee")
+    if self.state.pending_coalitions:
+        raise RuleError("Resolve pending Coalition Ticket requests first")
+    if any(item["contest"] == f"seat:{vote.seat}" for item in self.state.pending_blackmail.values()):
+        raise RuleError("Resolve the pending Blackmail Dossier first")
+    weights = {pid: 1 + player.influence for pid, player in self.state.players.items()}
+    self._append("seat_ballot_opened", host, {"weights": weights})
+
+
+def cast_vote(self, voter, candidate):
+    vote = self.state.seat_votes[-1] if self.state.seat_votes else None
+    if not vote or vote.stage not in ("BALLOT", "RUNOFF"):
+        raise RuleError("No ballot is open")
+    if voter not in self.state.players:
+        raise RuleError("Unknown voter")
+    if vote.stage == "BALLOT":
+        if candidate not in _active_candidates(vote):
+            raise RuleError("Candidate is not standing")
     else:
-        high=max(totals.values()); tops=sorted(k for k,v in totals.items() if v==high)
-        winner=self.rng.choice(tops) if len(tops)>1 else tops[0]
-    draw=winner
-    self._append("seat_vote_closed",host,{"seat":len(self.state.seats),"winner":draw})
-    return draw
+        if self.state.players[voter].role != Role.POLITICIAN:
+            raise RuleError("Only Politicians vote in the runoff")
+        if candidate not in vote.runoff_candidates:
+            raise RuleError("Candidate is not in the runoff")
+    self._append("seat_ballot", voter, {"candidate": candidate})
 
-def seat_opened(state,ev):
-    seat=ev.data["seat"]
-    if state.phase!=Phase.OPEN_FLOOR or seat!=len(state.seats): raise InvalidEvent
-    state.seat_votes.append(SeatVote(seat,True))
-register("seat_vote_opened",seat_opened)
-def seat_ballot(state,ev):
-    if not state.seat_votes or not state.seat_votes[-1].open: raise InvalidEvent
-    candidate=ev.data["candidate"]
-    if ev.actor not in state.players or candidate not in state.players: raise InvalidEvent
-    if state.players[candidate].role!=Role.POLITICIAN or candidate in state.seats: raise InvalidEvent
-    state.seat_votes[-1].ballots[ev.actor]=candidate
-register("seat_ballot",seat_ballot)
-def seat_influence(state,ev):
-    if not state.seat_votes or not state.seat_votes[-1].open: raise InvalidEvent
-    p=state.players.get(ev.actor); c=state.players.get(ev.data["candidate"])
-    amount=int(ev.data["amount"])
-    if not p or not c or p.influence<amount or amount<=0: raise InvalidEvent
-    if c.role!=Role.POLITICIAN or ev.data["candidate"] in state.seats: raise InvalidEvent
-    p.influence-=amount; c.backing+=amount
-    state.seat_votes[-1].backing.append((ev.actor,ev.data["candidate"],amount))
-register("seat_influence",seat_influence)
-def seat_closed(state,ev):
-    if not state.seat_votes or not state.seat_votes[-1].open: raise InvalidEvent
-    winner=ev.data["winner"]
-    if winner not in state.players or state.players[winner].role!=Role.POLITICIAN or winner in state.seats: raise InvalidEvent
-    vote=state.seat_votes[-1]; vote.open=False; vote.winner=winner; state.seats.append(winner)
-register("seat_vote_closed",seat_closed)
+
+def cast_influence(self, voter, candidate, amount):
+    raise RuleError("Influence is already included in your ballot's voting strength")
+
+
+def close_seat_vote(self, host):
+    vote = self.state.seat_votes[-1] if self.state.seat_votes else None
+    if not vote or vote.stage not in ("BALLOT", "RUNOFF"):
+        raise RuleError("No ballot is open")
+    totals = tally(vote)
+    base_totals = base_tally(vote) if vote.stage == "BALLOT" else vote.base_totals
+    candidates = _active_candidates(vote) if vote.stage == "BALLOT" else vote.runoff_candidates
+    if len(candidates) == 1:
+        winner = candidates[0]
+    else:
+        high = max((totals.get(pid, 0) for pid in candidates), default=0)
+        tied = sorted(pid for pid in candidates if totals.get(pid, 0) == high)
+        if len(tied) > 1 and vote.stage == "BALLOT":
+            self._append("seat_runoff_opened", host, {"candidates": tied, "base_totals": base_totals})
+            return None
+        winner = self.rng.choice(tied) if len(tied) > 1 else tied[0]
+    self._append("seat_vote_closed", host, {
+        "winner": winner, "totals": totals, "base_totals": base_totals,
+    })
+    from .cards import deal, offer_choice
+    if not vote.extraordinary or winner == vote.challenger:
+        offer_choice(self, vote.endorsements[winner], source=f"seat-{vote.seat + 1}")
+    for effect in vote.effects:
+        if effect["code"] == "P04" and effect["actor"] == winner:
+            offer_choice(self, vote.endorsements[effect["withdrawn"]], source=f"coalition-seat-{vote.seat + 1}")
+    if not vote.extraordinary and len(self.state.seats) == 2:
+        deal(self)
+    return winner
+
+
+def cast_committee_vote(self, member, team):
+    if self.state.phase != Phase.FINAL_VOTE:
+        raise RuleError("Committee voting is not open")
+    if member not in self.state.seats:
+        raise RuleError("Only seated Politicians may cast committee votes")
+    if not isinstance(team, Team):
+        team = Team(team)
+    self._append("committee_ballot", member, {"team": team.value})
+
+
+def seat_opened(state, event):
+    if state.phase != Phase.OPEN_FLOOR or event.data["seat"] != len(state.seats):
+        raise InvalidEvent
+    if state.seat_votes and state.seat_votes[-1].stage != "DONE":
+        raise InvalidEvent
+    state.seat_votes.append(SeatVote(event.data["seat"], False))
+
+
+def candidate_nominated(state, event):
+    vote = state.seat_votes[-1] if state.seat_votes else None
+    if (not vote or vote.stage != "CAMPAIGN" or event.actor not in _eligible(state)
+            or (vote.extraordinary and event.actor != vote.challenger)
+            or event.data["endorsee"] not in state.players or event.data["endorsee"] == event.actor
+            or state.players[event.data["endorsee"]].role is None):
+        raise InvalidEvent
+    vote.endorsements[event.actor] = event.data["endorsee"]
+
+
+def ballot_opened(state, event):
+    vote = state.seat_votes[-1] if state.seat_votes else None
+    if not vote or vote.stage != "CAMPAIGN" or not vote.endorsements:
+        raise InvalidEvent
+    vote.weights = dict(event.data["weights"])
+    vote.stage = "BALLOT"
+    vote.open = True
+
+
+def seat_ballot(state, event):
+    vote = state.seat_votes[-1] if state.seat_votes else None
+    if not vote or not vote.open or event.actor not in state.players:
+        raise InvalidEvent
+    candidate = event.data["candidate"]
+    if vote.stage == "BALLOT" and candidate in _active_candidates(vote):
+        vote.ballots[event.actor] = candidate
+    elif (vote.stage == "RUNOFF" and candidate in vote.runoff_candidates
+          and state.players[event.actor].role == Role.POLITICIAN):
+        vote.runoff_ballots[event.actor] = candidate
+    else:
+        raise InvalidEvent
+
+
+def runoff_opened(state, event):
+    vote = state.seat_votes[-1] if state.seat_votes else None
+    if not vote or vote.stage != "BALLOT":
+        raise InvalidEvent
+    vote.stage = "RUNOFF"
+    vote.runoff_candidates = list(event.data["candidates"])
+    vote.base_totals = dict(event.data["base_totals"])
+
+
+def seat_closed(state, event):
+    vote = state.seat_votes[-1] if state.seat_votes else None
+    winner = event.data["winner"]
+    if (not vote or vote.stage not in ("BALLOT", "RUNOFF")
+            or winner not in vote.endorsements
+            or (winner in state.seats and not (vote.extraordinary and winner == vote.holder))):
+        raise InvalidEvent
+    vote.open = False
+    vote.stage = "DONE"
+    vote.winner = winner
+    vote.final_totals = dict(event.data["totals"])
+    vote.base_totals = dict(event.data["base_totals"])
+    if vote.extraordinary:
+        state.seats[vote.challenged_seat] = winner
+    else:
+        state.seats.append(winner)
+        state.phase = Phase.EXTRAORDINARY_WINDOW if vote.seat == 2 else Phase.BETWEEN_PHASES
+
+
+def committee_ballot(state, event):
+    if state.phase != Phase.FINAL_VOTE or event.actor not in state.seats:
+        raise InvalidEvent
+    state.committee_votes[event.actor] = Team(event.data["team"])
+
+
+register("seat_vote_opened", seat_opened)
+register("candidate_nominated", candidate_nominated)
+register("seat_ballot_opened", ballot_opened)
+register("seat_ballot", seat_ballot)
+register("seat_runoff_opened", runoff_opened)
+register("seat_vote_closed", seat_closed)
+register("committee_ballot", committee_ballot)
