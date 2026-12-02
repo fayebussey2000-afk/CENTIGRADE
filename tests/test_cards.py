@@ -62,6 +62,32 @@ def test_second_election_deals_another_card_and_endorsee_gets_choice():
     assert len(player_view(game, "p3")["card_choices"]) == 2
 
 
+def test_host_can_run_three_elections_then_final_mandate_without_phase_buttons():
+    game = make_started_game([
+        (Role.POLITICIAN, Team.RED),
+        (Role.POLITICIAN, Team.BLUE),
+        (Role.POLITICIAN, Team.RED),
+        (Role.ARISTOCRAT, Team.BLUE),
+    ])
+    for seat, candidate in enumerate(("p1", "p2", "p3"), start=1):
+        game.open_seat_vote(HOST)
+        game.nominate(candidate, "p4")
+        assert game.state.seat_votes[-1].stage == "CAMPAIGN"
+        game.cast_vote("p4", candidate)
+        assert game.state.seat_votes[-1].stage == "BALLOT"
+        game.close_seat_vote(HOST)
+        assert len(game.state.seats) == seat
+        if seat < 3:
+            assert game.state.phase.value == "open_floor"
+            assert game.state.working_phase == seat + 1
+    assert game.state.phase.value == "final_preparing"
+    game.open_final_vote(HOST)
+    for member in game.state.seats:
+        game.cast_committee_vote(member, Team.RED)
+    game.close_final_vote(HOST)
+    assert game.state.phase.value == "finished"
+
+
 def test_matching_grant_pays_only_on_success_and_preserves_recipient_influence():
     game = make_started_game([
         (Role.ARISTOCRAT, Team.RED),
@@ -176,7 +202,7 @@ def test_one_extraordinary_election_replaces_a_seat():
         game.nominate(candidate, "p5")
         game.begin_seat_vote(HOST)
         game.close_seat_vote(HOST)
-    assert game.state.phase.value == "extraordinary_window"
+    assert game.state.phase.value == "final_preparing"
     game.play_card("p4", card_id, {"seat": 0, "challenger": "p4"})
     game.nominate("p4", "p5")
     game.begin_seat_vote(HOST)
@@ -185,8 +211,8 @@ def test_one_extraordinary_election_replaces_a_seat():
     game.close_seat_vote(HOST)
     assert game.state.seats[0] == "p4"
     assert len(game.state.seats) == 3
-    game.open_investigation(HOST)
-    assert game.state.phase.value == "investigation"
+    game.open_final_vote(HOST)
+    assert game.state.phase.value == "final_vote"
 
 
 def test_insulation_blocks_remote_timer_penalty_but_spends_card():

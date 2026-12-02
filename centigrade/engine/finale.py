@@ -52,6 +52,10 @@ def end_open_floor(self,host):
 
 def open_final_vote(self,host):
     if self.state.phase!=Phase.FINAL_PREPARING: raise RuleError("Final vote preparation is not open")
+    if self.state.seat_votes and self.state.seat_votes[-1].stage != "DONE":
+        raise RuleError("Finish the extraordinary election first")
+    if self.state.pending_extraordinary or self.state.pending_coalitions:
+        raise RuleError("Resolve pending card decisions first")
     if any(item["contest"]=="final" for item in self.state.pending_blackmail.values()):
         raise RuleError("Resolve the pending Blackmail Dossier first")
     self._append("final_opened",host,{})
@@ -81,6 +85,10 @@ def floor_ended(state,ev):
 register("floor_ended",floor_ended)
 def final_opened(state,ev):
     if state.phase!=Phase.FINAL_PREPARING: raise InvalidEvent
+    for offer in state.offers.values():
+        if offer.status == "PENDING":
+            offer.status = "CANCELLED"
+            state.players[offer.sender].influence += offer.amount
     state.final_weights={pid:1+p.influence for pid,p in state.players.items()}
     state.phase=Phase.FINAL_VOTE
 register("final_opened",final_opened)

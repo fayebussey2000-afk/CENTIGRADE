@@ -63,7 +63,8 @@ def run_game(p: SimParams):
             for pid,player in g.state.players.items():
                 if player.role==Role.POLITICIAN: g.cast_vote(pid,rng.choice(tied))
             g.close_seat_vote("host1")
-    g.end_open_floor("host1")
+    if g.state.phase != Phase.FINAL_PREPARING:
+        g.end_open_floor("host1")
     g.open_final_vote("host1")
     for pid in g.state.seats:
         g.cast_committee_vote(pid,Team.RED if rng.random()<p.red_fraction else Team.BLUE)

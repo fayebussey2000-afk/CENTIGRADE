@@ -1,6 +1,22 @@
 from centigrade.engine.types import Role, Team
 from centigrade.web.projections import host_view, player_view, public_view
+from centigrade.web.app import create_app
+from centigrade.engine.game import Game
 from tests.helpers import HOST, make_started_game
+
+
+def test_lobby_qr_encodes_only_this_server_player_page():
+    game = Game()
+    app, _ = create_app(game)
+    client = app.test_client()
+    assert public_view(game)["joined_players"] == 0
+    game.add_player(HOST, "Ada")
+    assert public_view(game)["joined_players"] == 1
+    response = client.get("/join-qr.svg?url=http%3A%2F%2Flocalhost%2F")
+    assert response.status_code == 200
+    assert response.mimetype == "image/svg+xml"
+    assert b"<svg" in response.data
+    assert client.get("/join-qr.svg?url=https%3A%2F%2Fexample.com%2F").status_code == 400
 
 
 def test_player_view_keeps_other_teams_and_final_result_private():

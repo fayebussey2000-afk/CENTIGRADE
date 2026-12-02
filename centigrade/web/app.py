@@ -1,7 +1,11 @@
-from flask import Flask, send_from_directory, request, make_response
+from flask import Flask, Response, abort, send_from_directory, request
 from flask_socketio import SocketIO, join_room, emit
-from threading import Thread
+from threading import RLock, Thread
+from urllib.parse import urlsplit
+from io import BytesIO
 import time
+import secrets
+import segno
 from pathlib import Path
 from centigrade.engine.types import *
 from .projections import public_view,player_view,host_view
@@ -9,55 +13,86 @@ from .identity import IdentityStore
 
 ROOM_PLAYERS='players'; ROOM_SCREEN='screen'; ROOM_HOST='host'
 
-def create_app(game,host_key='change-me'):
-    app=Flask(__name__,static_folder=None); app.config['SECRET_KEY']='centigrade'
-    sio=SocketIO(app,async_mode='threading',cors_allowed_origins='*')
-    ids=IdentityStore(); sid_pid={}; host_sids=set()
+def create_app(game,host_key='change-me',secret_key='centigrade',allowed_origins='*'):
+    app=Flask(__name__,static_folder=None); app.config['SECRET_KEY']=secret_key
+    sio=SocketIO(app,async_mode='threading',cors_allowed_origins=allowed_origins)
+    ids=IdentityStore(); sid_pid={}; host_sids=set(); game_lock=RLock()
 
     def broadcast():
-        sio.emit('public',public_view(game),room=ROOM_SCREEN)
-        sio.emit('host_state',host_view(game),room=ROOM_HOST)
-        for sid,pid in list(sid_pid.items()): sio.emit('player_state',player_view(game,pid),room=sid)
+        with game_lock:
+            sio.emit('public',public_view(game),room=ROOM_SCREEN)
+            sio.emit('host_state',host_view(game),room=ROOM_HOST)
+            for sid,pid in list(sid_pid.items()): sio.emit('player_state',player_view(game,pid),room=sid)
 
     def command(func,*args):
-        try: func(*args)
-        except (RuleError,ValueError) as e: emit('error',{'message':str(e)},room=request.sid)
-        broadcast()
+        with game_lock:
+            try: func(*args)
+            except (RuleError,ValueError) as e: emit('error',{'message':str(e)},room=request.sid)
+            broadcast()
 
     @app.route('/')
     def player(): return send_from_directory(app.static_folder or 'centigrade/web/static','player.html')
     @app.route('/screen')
     def screen(): return send_from_directory(app.static_folder or 'centigrade/web/static','screen.html')
+    @app.route('/join-qr.svg')
+    def join_qr():
+        url=request.args.get('url','')
+        try: target=urlsplit(url)
+        except ValueError: abort(400)
+        if (target.scheme not in ('http','https') or target.netloc != request.host
+                or target.path != '/' or target.query or target.fragment):
+            abort(400)
+        output=BytesIO()
+        segno.make_qr(url,error='h').save(output,kind='svg',scale=8,border=4,
+                                          dark='#0b2630',light='#ffffff')
+        return Response(output.getvalue(),mimetype='image/svg+xml',
+                        headers={'Cache-Control':'no-store'})
     @app.route('/host')
     def host():
         if request.args.get('key')!=host_key: return 'Forbidden',403
         return send_from_directory(app.static_folder or 'centigrade/web/static','host.html')
     @app.route('/static/<path:path>')
     def static_file(path): return send_from_directory(app.static_folder or 'centigrade/web/static',path)
+    @app.route('/assets/<path:path>')
+    def device_asset(path):
+        return send_from_directory(Path(__file__).resolve().parents[2] / 'assets', path)
 
     @sio.on('connect')
     def connect():
         join_room(request.sid)
         token=request.cookies.get('cg_token')
         if token:
-            pid=ids.rejoin(request.sid,token)
-            if pid: sid_pid[request.sid]=pid
+            with game_lock:
+                pid=ids.rejoin(request.sid,token)
+                if pid: sid_pid[request.sid]=pid
+
+    @sio.on('disconnect')
+    def disconnect():
+        with game_lock:
+            pid=sid_pid.pop(request.sid,None)
+            host_sids.discard(request.sid)
+            ids.sid_to_pid.pop(request.sid,None)
+            if pid and ids.pid_to_sid.get(pid)==request.sid:
+                ids.pid_to_sid.pop(pid,None)
 
     @sio.on('join')
     def join(data):
-        name=(data or {}).get('name','').strip()
-        existing=next((pid for pid,p in game.state.players.items() if p.name.lower()==name.lower()),None)
-        token=(data or {}).get('token') or request.cookies.get('cg_token')
-        pid=ids.rejoin(request.sid,token)
-        if pid:
-            emit('joined',{'pid':pid},room=request.sid)
-            emit('player_state',player_view(game,pid),room=request.sid); return
-        if existing:
-            emit('error',{'message':'Name already taken'},room=request.sid); return
-        try: pid=game.add_player('host1',name)
-        except RuleError as e: emit('error',{'message':str(e)},room=request.sid); return
-        ids.tokens['token-'+pid]=pid; ids.sid_to_pid[request.sid]=pid; sid_pid[request.sid]=pid
-        emit('joined',{'pid':pid,'token':'token-'+pid},room=request.sid); broadcast()
+        with game_lock:
+            name=(data or {}).get('name','').strip()
+            existing=next((pid for pid,p in game.state.players.items() if p.name.lower()==name.lower()),None)
+            token=(data or {}).get('token') or request.cookies.get('cg_token')
+            pid=ids.rejoin(request.sid,token)
+            if pid:
+                sid_pid[request.sid]=pid
+                emit('joined',{'pid':pid},room=request.sid)
+                emit('player_state',player_view(game,pid),room=request.sid); return
+            if existing:
+                emit('error',{'message':'Name already taken'},room=request.sid); return
+            try: pid=game.add_player('host1',name)
+            except RuleError as e: emit('error',{'message':str(e)},room=request.sid); return
+            token=secrets.token_urlsafe(32)
+            ids.tokens[token]=pid; ids.sid_to_pid[request.sid]=pid; ids.pid_to_sid[pid]=request.sid; sid_pid[request.sid]=pid
+            emit('joined',{'pid':pid,'token':token},room=request.sid); broadcast()
 
     @sio.on('choose')
     def choose(data): command(game.choose,sid_pid.get(request.sid),data['role'],data['team'])
@@ -103,38 +138,43 @@ def create_app(game,host_key='change-me'):
     def final(data): command(game.cast_final_vote,sid_pid.get(request.sid),data['team'])
 
     @sio.on('join_screen')
-    def join_screen(): join_room(ROOM_SCREEN); emit('public',public_view(game),room=request.sid)
+    def join_screen():
+        join_room(ROOM_SCREEN)
+        with game_lock: emit('public',public_view(game),room=request.sid)
     @sio.on('join_host')
     def join_host(data):
         if (data or {}).get('key')!=host_key: emit('error',{'message':'Forbidden'},room=request.sid); return
-        join_room(ROOM_HOST); host_sids.add(request.sid); emit('host_state',host_view(game),room=request.sid)
+        join_room(ROOM_HOST)
+        with game_lock:
+            host_sids.add(request.sid); emit('host_state',host_view(game),room=request.sid)
 
     host_commands={
         'lock_roster':lambda d:game.lock_roster('host1'),'begin':lambda d:game.begin_game('host1'),
         'close_selection':lambda d:game.close_selection('host1'),'open_seat_vote':lambda d:game.open_seat_vote('host1'),
-        'begin_seat_vote':lambda d:game.begin_seat_vote('host1'),
-        'close_seat_vote':lambda d:game.close_seat_vote('host1'),'end_open_floor':lambda d:game.end_open_floor('host1'),
+        'close_seat_vote':lambda d:game.close_seat_vote('host1'),
         'open_final_vote':lambda d:game.open_final_vote('host1'),
         'close_final_vote':lambda d:game.close_final_vote('host1')
     }
-    host_commands['begin_next_phase']=lambda d:game.begin_next_phase('host1')
-    host_commands['open_investigation']=lambda d:game.open_investigation('host1')
     @sio.on('host')
     def host_event(data):
-        if request.sid not in host_sids: emit('error',{'message':'Forbidden'},room=request.sid); return
-        action=(data or {}).get('action'); fn=host_commands.get(action)
-        try:
-            if action=='reassign_player': game.set_team('host1',data['pid'],data['team'])
-            elif action=='set_role': game.set_role('host1',data['pid'],data['role'])
-            elif fn: fn(data)
-            else: raise RuleError('Unknown host action')
-        except (RuleError,ValueError) as e: emit('error',{'message':str(e)},room=request.sid)
-        broadcast()
+        with game_lock:
+            if request.sid not in host_sids: emit('error',{'message':'Forbidden'},room=request.sid); return
+            action=(data or {}).get('action'); fn=host_commands.get(action)
+            try:
+                if action=='reassign_player': game.set_team('host1',data['pid'],data['team'])
+                elif action=='set_role': game.set_role('host1',data['pid'],data['role'])
+                elif fn: fn(data)
+                else: raise RuleError('Unknown host action')
+            except (RuleError,ValueError) as e: emit('error',{'message':str(e)},room=request.sid)
+            broadcast()
 
     def ticker():
         while True:
-            time.sleep(1); game.tick()
-            broadcast()
+            time.sleep(1)
+            with game_lock:
+                before=len(game.events)
+                game.tick()
+                if len(game.events)!=before: broadcast()
     Thread(target=ticker,daemon=True).start()
 
     app.static_folder=str(Path(__file__).parent / 'static')

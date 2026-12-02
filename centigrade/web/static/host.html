@@ -43,12 +43,9 @@ const phases = {
   lobby: ['Lobby', 'Players can join. Lock the roster when everyone is here.'],
   locked: ['Roster locked', 'Everyone is in. Begin role and team selection.'],
   selection: ['Selection', 'Players are choosing their public roles and secret teams.'],
-  open_floor: ['Open floor', 'Engineers can attempt puzzles, influence can move, and committee seats can be filled.'],
-  between_phases: ['Between phases', 'Election results are official. Begin the next working phase when ready.'],
-  extraordinary_window: ['Extraordinary election window', 'A qualifying card may challenge a seat before investigation begins.'],
-  investigation: ['Investigation', 'Resolve the investigation, then prepare the final mandate.'],
+  open_floor: ['Open floor', 'Engineers can work. Open the next committee election when ready; close it after ballots are cast.'],
   final_vote: ['Final vote', 'Players are casting their weighted team votes.'],
-  final_preparing: ['Final preparations', 'Play cards that affect the final mandate, then open the vote.'],
+  final_preparing: ['Final preparations', 'Resolve any extraordinary challenge and final cards, then open the mandate.'],
   finished: ['Finished', 'The three electors have been counted.']
 };
 const title = text => text ? text.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase()) : 'Unchosen';
@@ -92,21 +89,15 @@ function renderActions(state) {
   if (state.phase === 'locked') button(target, 'Begin selection', 'begin', true);
   if (state.phase === 'selection') button(target, 'Close selection', 'close_selection', true);
   if (state.phase === 'open_floor') {
-    if (vote?.stage === 'CAMPAIGN') button(target, 'Open ballot', 'begin_seat_vote', true);
-    else if (openVote) button(target, vote.stage === 'RUNOFF' ? 'Close runoff' : 'Close seat vote', 'close_seat_vote', true);
-    else if (eligible && state.seats.length < state.committee_seats && !attemptsOpen) button(target, 'Open seat vote', 'open_seat_vote', true);
+    if (openVote) button(target, vote.stage === 'RUNOFF' ? 'Close runoff' : `Close election ${state.seats.length + 1}`, 'close_seat_vote', true);
+    else if (eligible && state.seats.length < state.committee_seats && !attemptsOpen) button(target, `Open election ${state.seats.length + 1}`, 'open_seat_vote', true);
     else if (attemptsOpen) add(target, 'span', 'Finish open attempts before the election.', 'muted small');
-    if (!openVote && !eligible) button(target, 'Prepare final mandate', 'end_open_floor');
   }
-  if (state.phase === 'between_phases') button(target, `Begin working phase ${state.working_phase + 1}`, 'begin_next_phase', true);
-  if (state.phase === 'extraordinary_window') {
-    if (vote?.stage === 'CAMPAIGN') button(target, 'Open extraordinary ballot', 'begin_seat_vote', true);
-    else if (openVote) button(target, vote.stage === 'RUNOFF' ? 'Close runoff' : 'Close extraordinary ballot', 'close_seat_vote', true);
-    else button(target, 'Open investigation', 'open_investigation', true);
+  if (state.phase === 'final_preparing') {
+    if (openVote) button(target, vote.stage === 'RUNOFF' ? 'Close runoff' : 'Close extraordinary election', 'close_seat_vote', true);
+    else button(target, 'Open final mandate', 'open_final_vote', true);
   }
-  if (state.phase === 'investigation') button(target, 'Prepare final mandate', 'end_open_floor', true);
-  if (state.phase === 'final_vote') button(target, 'Close final vote', 'close_final_vote', true);
-  if (state.phase === 'final_preparing') button(target, 'Open final vote', 'open_final_vote', true);
+  if (state.phase === 'final_vote') button(target, 'Close final mandate', 'close_final_vote', true);
 }
 
 let lastRoster;

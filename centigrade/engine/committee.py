@@ -70,8 +70,8 @@ def tally(vote):
 def open_seat_vote(self, host):
     if self.state.phase != Phase.OPEN_FLOOR:
         raise RuleError("Seat voting is not open")
-    if len(self.state.seats) != self.state.working_phase - 1:
-        raise RuleError("This working phase already held its election")
+    if len(self.state.seats) != len([vote for vote in self.state.seat_votes if not vote.extraordinary]):
+        raise RuleError("The previous committee election is unfinished")
     if any(at.status in ("PENDING", "PREPARING", "SELECTED", "ACTIVE") for at in self.state.attempts.values()):
         raise RuleError("Finish open engineering attempts before the election")
     if len(self.state.seats) >= self.config.committee_seats:
@@ -110,11 +110,11 @@ def begin_seat_vote(self, host):
 
 def cast_vote(self, voter, candidate):
     vote = self.state.seat_votes[-1] if self.state.seat_votes else None
-    if not vote or vote.stage not in ("BALLOT", "RUNOFF"):
+    if not vote or vote.stage not in ("CAMPAIGN", "BALLOT", "RUNOFF"):
         raise RuleError("No ballot is open")
     if voter not in self.state.players:
         raise RuleError("Unknown voter")
-    if vote.stage == "BALLOT":
+    if vote.stage in ("CAMPAIGN", "BALLOT"):
         if candidate not in _active_candidates(vote):
             raise RuleError("Candidate is not standing")
     else:
@@ -122,6 +122,8 @@ def cast_vote(self, voter, candidate):
             raise RuleError("Only Politicians vote in the runoff")
         if candidate not in vote.runoff_candidates:
             raise RuleError("Candidate is not in the runoff")
+    if vote.stage == "CAMPAIGN":
+        self.begin_seat_vote("system")
     self._append("seat_ballot", voter, {"candidate": candidate})
 
 
@@ -131,6 +133,9 @@ def cast_influence(self, voter, candidate, amount):
 
 def close_seat_vote(self, host):
     vote = self.state.seat_votes[-1] if self.state.seat_votes else None
+    if vote and vote.stage == "CAMPAIGN":
+        self.begin_seat_vote(host)
+        vote = self.state.seat_votes[-1]
     if not vote or vote.stage not in ("BALLOT", "RUNOFF"):
         raise RuleError("No ballot is open")
     totals = tally(vote)
@@ -235,7 +240,11 @@ def seat_closed(state, event):
         state.seats[vote.challenged_seat] = winner
     else:
         state.seats.append(winner)
-        state.phase = Phase.EXTRAORDINARY_WINDOW if vote.seat == 2 else Phase.BETWEEN_PHASES
+        if len(state.seats) < state.config.committee_seats:
+            state.working_phase += 1
+            state.phase = Phase.OPEN_FLOOR
+        else:
+            state.phase = Phase.FINAL_PREPARING
 
 
 def committee_ballot(state, event):

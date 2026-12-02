@@ -64,11 +64,8 @@ const phaseText = {
   locked: 'The roster is locked. Selection will begin soon.',
   selection: 'Choose a role and a secret team.',
   open_floor: 'Work together, move influence, and vote for committee seats.',
-  between_phases: 'The election is complete. Wait for the next working phase.',
-  extraordinary_window: 'An extraordinary seat challenge may happen before investigation.',
-  investigation: 'The investigation window is open.',
   final_vote: 'Cast your final weighted vote.',
-  final_preparing: 'Final mandate cards may be played before the host opens voting.',
+  final_preparing: 'Resolve any extraordinary challenge and play final mandate cards before voting opens.',
   finished: 'The game has ended. The official result is below.'
 };
 
@@ -146,7 +143,7 @@ function renderCardForm(item, card, state) {
   const anyAttemptCard = ['E05', 'E08'].includes(code);
   const electionCard = ['A03', 'A08', 'P01', 'P02', 'P04', 'P06'].includes(code);
   const dualCard = ['P05', 'P07', 'P08'].includes(code);
-  const betweenContests = ['open_floor', 'between_phases', 'extraordinary_window', 'investigation'].includes(state.phase);
+  const betweenContests = ['open_floor', 'final_preparing'].includes(state.phase) && !campaign;
   const active = (['A01', 'A06'].includes(code) && betweenContests) ||
     (fundingCard && preparing.length > 0) ||
     (ownAttemptCard && ownPreparing.length > 0) ||
@@ -156,8 +153,8 @@ function renderCardForm(item, card, state) {
     (electionCard && campaign && candidateOptions.length > 0) ||
     (dualCard && (campaign || finalPrep)) ||
     (['A05', 'A09'].includes(code) && finalPrep) ||
-    (code === 'P03' && ['between_phases', 'extraordinary_window'].includes(state.phase) && state.last_election?.stage === 'DONE') ||
-    (code === 'P09' && state.phase === 'extraordinary_window' && state.seats.length >= 3 && state.last_election?.stage === 'DONE');
+    (code === 'P03' && ['open_floor', 'final_preparing'].includes(state.phase) && state.last_election?.stage === 'DONE') ||
+    (code === 'P09' && state.phase === 'final_preparing' && state.seats.length >= 3 && state.last_election?.stage === 'DONE');
   if (!active) { add(item, 'p', 'Waiting for its play window.', 'muted small'); return; }
   const minimumGift = {A01: 1, A02: 2, A03: 2, A04: 2, A05: 1, A06: 2, A07: 3, A08: 3, A09: 4}[code];
   if (minimumGift && state.me.transferable_influence < minimumGift) {
@@ -571,14 +568,14 @@ function renderBallot(state) {
     `Extraordinary challenge · Seat ${state.ballot.challenged_seat + 1}` :
     `Seat ${state.ballot.seat + 1} · ${title(state.ballot.stage)}`;
   $('ballot-help').textContent = state.ballot.stage === 'CAMPAIGN' ?
-    'Eligible Politicians may stand by publicly naming a player to endorse.' :
+    'Politicians may stand by naming an endorsee. The first ballot locks nominations and pre-election cards.' :
     state.ballot.stage === 'RUNOFF' ? 'Only Politicians vote in this one-vote runoff.' :
     `Your ballot has ${state.ballot.my_weight} votes before card modifiers. Influence is included automatically and is not spent.`;
   const candidates = $('candidates');
   candidates.replaceChildren();
   for (const candidate of state.ballot.candidates) {
     const label = `${candidate.name} endorses ${candidate.endorsee}`;
-    if (state.ballot.stage === 'CAMPAIGN' || (state.ballot.stage === 'RUNOFF' && state.me.role !== 'politician')) {
+    if (state.ballot.stage === 'RUNOFF' && state.me.role !== 'politician') {
       add(candidates, 'span', label, 'badge');
     } else {
       const selected = state.ballot.my_vote === candidate.id;
@@ -632,7 +629,7 @@ function renderFinal(state) {
 
 let lastOfferForm;
 function renderOffers(state) {
-  $('offers-panel').hidden = !['open_floor', 'between_phases', 'extraordinary_window', 'investigation'].includes(state.phase);
+  $('offers-panel').hidden = !['open_floor', 'final_preparing'].includes(state.phase);
   if ($('offers-panel').hidden) return;
   const others = state.roster.filter(player => player.id !== state.me.id);
   const formKey = `${state.me.transferable_influence}:${others.map(player => `${player.id}:${player.name}`).join('|')}`;

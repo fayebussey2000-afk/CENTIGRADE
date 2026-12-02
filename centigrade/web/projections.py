@@ -13,7 +13,7 @@ def public_view(game):
         latest={"names":names,"status":a.status,"movement":a.movement,"revealed_cards":revealed}
     elections=[{"seat":v.seat,"stage":v.stage,"extraordinary":v.extraordinary,"challenged_seat":v.challenged_seat,"endorsements":[{"candidate":s.players[c].name,"endorsee":s.players[e].name,"withdrawn":c in v.withdrawn} for c,e in v.endorsements.items()],"winner":s.players[v.winner].name if v.winner else None,"totals":{s.players[c].name:n for c,n in v.final_totals.items()} if v.stage=="DONE" else None} for v in s.seat_votes]
     result={"bomb":s.result.bomb.value,"committee":s.result.committee.value,"final":s.result.final.value,"winner":s.result.winner.value,"red_weight":s.result.red_weight,"blue_weight":s.result.blue_weight} if s.result else None
-    return {"phase":s.phase.value,"working_phase":s.working_phase,"readiness":s.readiness,"seats":seats,"elections":elections,"latest_attempt":latest,"result":result}
+    return {"phase":s.phase.value,"working_phase":s.working_phase,"joined_players":len(s.players),"readiness":s.readiness,"seats":seats,"elections":elections,"latest_attempt":latest,"result":result}
 
 def player_view(game,pid):
     s=game.state; me=s.players.get(pid)

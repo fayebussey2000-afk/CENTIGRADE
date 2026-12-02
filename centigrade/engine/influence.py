@@ -2,7 +2,7 @@ from .types import RuleError, InvalidEvent, Phase, Offer
 from .events import register
 
 def offer_influence(self, sender_id, recipient_id, amount):
-    if self.state.phase not in (Phase.OPEN_FLOOR,Phase.BETWEEN_PHASES,Phase.EXTRAORDINARY_WINDOW,Phase.INVESTIGATION): raise RuleError("Influence is frozen")
+    if self.state.phase not in (Phase.OPEN_FLOOR,Phase.FINAL_PREPARING): raise RuleError("Influence is frozen")
     s=self.state.players.get(sender_id); r=self.state.players.get(recipient_id)
     if not s or not r: raise RuleError("Unknown player")
     if amount <= 0 or s.influence - s.funding_committed - s.locked_influence + s.funding_locked_overlap < amount: raise RuleError("Insufficient transferable influence")
@@ -10,21 +10,21 @@ def offer_influence(self, sender_id, recipient_id, amount):
     return eid
 
 def accept_offer(self, player_id, offer_id):
-    if self.state.phase not in (Phase.OPEN_FLOOR,Phase.BETWEEN_PHASES,Phase.EXTRAORDINARY_WINDOW,Phase.INVESTIGATION): raise RuleError("Influence is frozen")
+    if self.state.phase not in (Phase.OPEN_FLOOR,Phase.FINAL_PREPARING): raise RuleError("Influence is frozen")
     o=self.state.offers.get(offer_id)
     if not o or o.recipient != player_id: raise RuleError("Not recipient")
     if o.status != "PENDING": raise RuleError("Offer is no longer pending")
     self._append("offer_accepted", player_id,{"offer_id":offer_id})
 
 def decline_offer(self, player_id, offer_id):
-    if self.state.phase not in (Phase.OPEN_FLOOR,Phase.BETWEEN_PHASES,Phase.EXTRAORDINARY_WINDOW,Phase.INVESTIGATION): raise RuleError("Influence is frozen")
+    if self.state.phase not in (Phase.OPEN_FLOOR,Phase.FINAL_PREPARING): raise RuleError("Influence is frozen")
     o=self.state.offers.get(offer_id)
     if not o or o.recipient != player_id: raise RuleError("Not recipient")
     if o.status != "PENDING": raise RuleError("Offer is no longer pending")
     self._append("offer_declined", player_id,{"offer_id":offer_id})
 
 def offered(state, ev):
-    if state.phase not in (Phase.OPEN_FLOOR,Phase.BETWEEN_PHASES,Phase.EXTRAORDINARY_WINDOW,Phase.INVESTIGATION): raise InvalidEvent
+    if state.phase not in (Phase.OPEN_FLOOR,Phase.FINAL_PREPARING): raise InvalidEvent
     sender=state.players.get(ev.actor); recipient=state.players.get(ev.data["recipient"])
     amount=int(ev.data["amount"])
     if not sender or not recipient or amount<=0 or sender.influence-sender.funding_committed-sender.locked_influence+sender.funding_locked_overlap<amount: raise InvalidEvent

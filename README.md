@@ -17,18 +17,81 @@ python -m centigrade.web --host 0.0.0.0 --port 5000
 The command prints the player, public screen, and keyed host URLs. Open the monitor at `/screen`.
 The browser pages load the Socket.IO client from the Socket.IO CDN.
 
+## Host from a MacBook on the same Wi-Fi
+
+Run these commands in Terminal from the repository checkout. Find the MacBook's
+Wi-Fi IP address under System Settings > Wi-Fi > Details, then replace the
+example address below. Use that address on the MacBook too, rather than
+`localhost`, so every browser has the same allowed origin.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e ".[server]"
+LAN_IP=192.168.1.23
+export CENTIGRADE_HOST_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export CENTIGRADE_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export CENTIGRADE_ORIGIN="http://$LAN_IP:5000"
+printf 'Host URL: http://%s:5000/host?key=%s\n' "$LAN_IP" "$CENTIGRADE_HOST_KEY"
+gunicorn --workers 1 --threads 100 --bind 0.0.0.0:5000 centigrade.web.wsgi:app
+```
+
+Give players `http://192.168.1.23:5000/`, put
+`http://192.168.1.23:5000/screen` on the display, and open
+`http://192.168.1.23:5000/host?key=YOUR_HOST_KEY` privately on the host's
+browser. Replace the example address with your MacBook's actual Wi-Fi IP and
+`YOUR_HOST_KEY` with the value of `CENTIGRADE_HOST_KEY`. Keep Terminal open and
+the MacBook awake. Allow incoming connections if macOS Firewall asks. All
+devices must be on a Wi-Fi network that permits devices to reach each other.
+While the roster is open, `/screen` shows a scannable QR code for the player URL;
+it switches to the device display when the host locks the roster.
+The browser's Socket.IO client currently loads from a CDN, so that network
+also needs internet access.
+Use this HTTP setup only on a trusted local network; use HTTPS when players
+connect over the internet or an untrusted network.
+
+## Internet-facing single-server deployment
+
+On a Linux server, run one threaded Gunicorn worker from this repository. Keep
+the repository checkout available: the public device images are served from
+its `assets/` directory.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e ".[server]"
+export CENTIGRADE_HOST_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export CENTIGRADE_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export CENTIGRADE_ORIGIN='https://game.example.com'
+gunicorn --workers 1 --threads 100 --bind 127.0.0.1:5000 centigrade.web.wsgi:app
+```
+
+Point an HTTPS reverse proxy at `127.0.0.1:5000` and replace
+`game.example.com` with its public hostname. The player URL is `/`, the public
+screen is `/screen`, and the host URL is `/host?key=` followed by the host key.
+For example, with Caddy in a second terminal:
+
+```sh
+caddy reverse-proxy --from game.example.com --to 127.0.0.1:5000
+```
+
+Keep the host key and secret key stable for the lifetime of a game. Do not use
+multiple Gunicorn workers or application replicas: game state and player
+identities are held in this process's memory. A restart loses the game.
+
 ## Game flow
 
 The host locks the roster and opens selection. Closing selection begins working
 phase 1 and deals one private, role-compatible action card to each player with
-a chosen role. The host opens one subcommittee election at the end of each of
-three working phases. Candidates name public endorsees during campaigning;
-the host then opens the weighted ballot and closes it after voting. Tied leaders
-go to a Politician-only runoff. The winner's endorsee privately chooses one of
+a chosen role. The host opens and closes each of three subcommittee elections
+in order. Candidates name public endorsees while an election is open; the first
+ballot locks nominations and pre-election cards. The host closes the election
+after voting. Tied leaders go to a Politician-only runoff. The winner's
+endorsee privately chooses one of
 two Tier I cards. A second private action card is dealt after election 2.
 
-After election 3, there is one window for Extraordinary Election. The host then
-opens investigation, prepares the final mandate, and opens final voting. Seated
+After election 3, final preparation begins and an Extraordinary Election card
+may still challenge a seat before the host opens the final mandate. Seated
 Politicians cast their private committee votes during the final vote. The final
 device, committee, and mandate results become public when the host closes it.
 

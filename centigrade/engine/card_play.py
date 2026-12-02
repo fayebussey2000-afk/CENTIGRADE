@@ -45,7 +45,7 @@ def _contest_used(state, actor, contest):
 
 def _campaign(state):
     vote = state.seat_votes[-1] if state.seat_votes else None
-    if state.phase not in (Phase.OPEN_FLOOR, Phase.EXTRAORDINARY_WINDOW) or not vote or vote.stage != "CAMPAIGN":
+    if state.phase not in (Phase.OPEN_FLOOR, Phase.FINAL_PREPARING) or not vote or vote.stage != "CAMPAIGN":
         raise RuleError("Card requires a committee campaign")
     return vote
 
@@ -82,7 +82,7 @@ def play_card(self, actor, card_id, args):
     data = {"card_id": card_id, "code": code, "args": {}, "contest": None}
 
     if code in ("A01", "A06"):
-        if state.phase not in (Phase.OPEN_FLOOR, Phase.BETWEEN_PHASES, Phase.EXTRAORDINARY_WINDOW, Phase.INVESTIGATION) or any(at.status != "DONE" for at in state.attempts.values()) or any(v.stage != "DONE" for v in state.seat_votes):
+        if state.phase not in (Phase.OPEN_FLOOR, Phase.FINAL_PREPARING) or any(at.status != "DONE" for at in state.attempts.values()) or any(v.stage != "DONE" for v in state.seat_votes):
             raise RuleError("Play this card between contests")
         recipient = _recipient(state, args, other_than=actor)
         if code == "A06" and state.players[recipient].role is None:
@@ -129,7 +129,8 @@ def play_card(self, actor, card_id, args):
         data["contest"] = "final"
         data["args"] = {"recipient": recipient, "amount": amount}
     elif code in ("P01", "P02", "P05", "P06", "P07", "P08"):
-        if code in ("P05", "P07", "P08") and state.phase == Phase.FINAL_PREPARING:
+        active_campaign = bool(state.seat_votes and state.seat_votes[-1].stage == "CAMPAIGN")
+        if code in ("P05", "P07", "P08") and state.phase == Phase.FINAL_PREPARING and not active_campaign:
             vote, contest = None, "final"
         else:
             vote = _campaign(state)
@@ -162,7 +163,7 @@ def play_card(self, actor, card_id, args):
         data["args"] = details
     elif code == "P03":
         vote = state.seat_votes[-1] if state.seat_votes else None
-        if state.phase not in (Phase.BETWEEN_PHASES, Phase.EXTRAORDINARY_WINDOW) or not vote or vote.stage != "DONE":
+        if state.phase not in (Phase.OPEN_FLOOR, Phase.FINAL_PREPARING) or not vote or vote.stage != "DONE":
             raise RuleError("Audit the most recently completed committee election")
         data["contest"] = f"seat:{vote.seat}"
         data["args"] = {"seat": vote.seat}
@@ -185,7 +186,7 @@ def play_card(self, actor, card_id, args):
             "card_id": card_id, "target": target, "contest": contest})
         return
     elif code == "P09":
-        if (state.phase != Phase.EXTRAORDINARY_WINDOW or len(state.seats) < 3
+        if (state.phase != Phase.FINAL_PREPARING or len(state.seats) < 3
                 or any(play["code"] == "P09" for play in state.card_plays)
                 or state.pending_extraordinary
                 or not state.seat_votes or state.seat_votes[-1].stage != "DONE"):
@@ -337,14 +338,14 @@ def card_played(state, event):
                 raise InvalidEvent
         if code in ("A05", "A09") and state.phase != Phase.FINAL_PREPARING:
             raise InvalidEvent
-        if code in ("A01", "A06") and state.phase not in (Phase.OPEN_FLOOR, Phase.BETWEEN_PHASES, Phase.EXTRAORDINARY_WINDOW, Phase.INVESTIGATION):
+        if code in ("A01", "A06") and state.phase not in (Phase.OPEN_FLOOR, Phase.FINAL_PREPARING):
             raise InvalidEvent
         if code == "A06" and state.players[args["recipient"]].role is None:
             raise InvalidEvent
     elif code.startswith("P"):
         if code == "P09":
             seat_index = args.get("seat")
-            if (state.phase != Phase.EXTRAORDINARY_WINDOW or not isinstance(seat_index, int)
+            if (state.phase != Phase.FINAL_PREPARING or not isinstance(seat_index, int)
                     or not 0 <= seat_index < len(state.seats)
                     or not state.seat_votes or state.seat_votes[-1].stage != "DONE"
                     or args.get("challenger") not in state.players

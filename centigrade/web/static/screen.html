@@ -1,28 +1,126 @@
 <!doctype html>
 <html lang="en">
-<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Centigrade Screen</title><link rel="stylesheet" href="/static/app.css"></head>
-<body><main class="screen-shell"><p class="eyebrow">Centigrade / Public device</p><h1>Device score</h1><div id="bomb" class="screen-score">0</div><h2>Subcommittee</h2><div id="seats" class="screen-seats">No seats elected</div><p id="ticker" class="screen-ticker">No attempt yet</p><div id="elections"></div><h2 id="winner"></h2></main>
-<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-<script>
-const socket = io();
-socket.on('connect', () => socket.emit('join_screen'));
-socket.on('public', data => {
-  document.getElementById('bomb').textContent = data.readiness;
-  document.getElementById('seats').textContent = data.seats.length ? data.seats.map(seat => seat.name).join(' · ') : 'No seats elected';
-  const attempt = data.latest_attempt;
-  document.getElementById('ticker').textContent = attempt ?
-    `${(attempt.names || []).join(' + ')} ${attempt.status}${attempt.movement === null ? '' : ` · Movement ${attempt.movement > 0 ? '+' : ''}${attempt.movement}`}${attempt.revealed_cards.map(card => ` · ${card.player} played ${card.card}`).join('')}` : 'No attempt yet';
-  const elections = document.getElementById('elections');
-  elections.replaceChildren();
-  for (const election of data.elections) {
-    const line = document.createElement('p');
-    const endorsements = election.endorsements.map(item => `${item.candidate} endorses ${item.endorsee}${item.withdrawn ? ' (withdrawn)' : ''}`).join(' · ');
-    const totals = election.totals ? Object.entries(election.totals).map(([name, score]) => `${name}: ${score}`).join(' · ') : '';
-    line.textContent = `${election.extraordinary ? 'Extraordinary election' : `Seat ${election.seat + 1}`} · ${endorsements}${election.winner ? ` · Winner: ${election.winner} · ${totals}` : ''}`;
-    elections.appendChild(line);
-  }
-  document.getElementById('winner').textContent = data.result ? `${data.result.winner.toUpperCase()} wins · Device ${data.result.bomb} · Committee ${data.result.committee} · Mandate ${data.result.final}` : '';
-});
-</script>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Centigrade Screen</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="screen-page">
+  <main class="screen-shell">
+    <section id="screen-lobby" class="screen-lobby" aria-label="Join the game">
+      <div class="screen-lobby-copy">
+        <p class="eyebrow">Centigrade / Join the game</p>
+        <h1>Gather your crew.</h1>
+        <p>Scan the code with your phone to join before the host locks the roster.</p>
+        <p id="join-count" class="screen-join-count" aria-live="polite">Waiting for players</p>
+        <p id="join-help" class="muted small"></p>
+      </div>
+      <div class="screen-qr-card">
+        <img id="join-qr" class="screen-qr" alt="QR code for the player join page">
+        <p class="eyebrow">Or open this address</p>
+        <a id="join-url" class="screen-join-url" href="/"></a>
+      </div>
+    </section>
+    <section id="screen-information" class="screen-information" aria-label="Public game information" hidden>
+      <p class="eyebrow">Centigrade / Public device</p>
+      <div class="screen-heading">
+        <div>
+          <h1>Device score</h1>
+          <p class="muted">Continuity decreases the score. Ignition increases it.</p>
+        </div>
+        <div id="bomb" class="screen-score" aria-live="polite">0</div>
+      </div>
+      <div class="screen-detail">
+        <h2>Subcommittee</h2>
+        <div id="seats" class="screen-seats">No seats elected</div>
+      </div>
+      <div class="screen-detail">
+        <h2>Latest attempt</h2>
+        <p id="ticker" class="screen-ticker">No attempt yet</p>
+      </div>
+      <div class="screen-detail">
+        <h2>Elections</h2>
+        <div id="elections" class="screen-elections"><p class="muted">No elections yet</p></div>
+      </div>
+      <h2 id="winner" class="screen-winner" aria-live="polite"></h2>
+    </section>
+    <section id="screen-device" class="screen-device" aria-label="Device with live score dial" hidden>
+      <div class="screen-machine">
+        <img class="machine-image" src="/assets/complex-steampunk-machine-clock-robotic-arm-industrial-setting-intricate-steampunk-machine-featuring-clock-robotic-arm-358453486.webp" alt="Steampunk mechanical device">
+        <div class="device-dial" role="img" aria-label="Device dial, score 0">
+          <img class="dial-image" src="/assets/dial.png" alt="">
+          <img id="dial-pointer" class="dial-pointer" src="/assets/pointer.png" alt="">
+          <span class="dial-label dial-label-left" aria-hidden="true">CONTINUITY</span>
+          <span class="dial-label dial-label-right" aria-hidden="true">IGNITION</span>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script>
+    const byId = id => document.getElementById(id);
+    const dial = document.querySelector('.device-dial');
+    const joinUrl = new URL('/', location.href).href;
+    byId('join-url').href = joinUrl;
+    byId('join-url').textContent = joinUrl;
+    byId('join-qr').src = `/join-qr.svg?url=${encodeURIComponent(joinUrl)}`;
+    if (['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname)) {
+      byId('join-help').textContent = 'Open this screen using your computer’s Wi-Fi address so phones can reach the link.';
+    }
+    const socket = io();
+
+    // The score has no end stops. Arctangent keeps every score on the visible arc.
+    function updateDial(rawScore) {
+      const score = Number(rawScore);
+      if (!Number.isFinite(score)) return;
+      const sweep = Math.atan(score / 12) / (Math.PI / 2) * 85;
+      // The supplied needle points 44 degrees left of vertical before rotation.
+      dial.style.setProperty('--needle-angle', `${44 + sweep}deg`);
+      dial.setAttribute('aria-label', `Device dial, score ${score}`);
+      byId('bomb').textContent = score > 0 ? `+${score}` : String(score);
+    }
+
+    socket.on('connect', () => socket.emit('join_screen'));
+    socket.on('public', data => {
+      const lobbyOpen = data.phase === 'lobby';
+      byId('screen-lobby').hidden = !lobbyOpen;
+      byId('screen-information').hidden = lobbyOpen;
+      byId('screen-device').hidden = lobbyOpen;
+      byId('join-count').textContent = `${data.joined_players} ${data.joined_players === 1 ? 'player' : 'players'} joined`;
+      updateDial(data.readiness);
+      byId('seats').textContent = data.seats.length ?
+        data.seats.map(seat => seat.name).join(' · ') : 'No seats elected';
+
+      const attempt = data.latest_attempt;
+      byId('ticker').textContent = attempt ?
+        `${(attempt.names || []).join(' + ')} ${attempt.status}${attempt.movement === null ? '' : ` · Movement ${attempt.movement > 0 ? '+' : ''}${attempt.movement}`}${attempt.revealed_cards.map(card => ` · ${card.player} played ${card.card}`).join('')}` :
+        'No attempt yet';
+
+      const elections = byId('elections');
+      elections.replaceChildren();
+      if (!data.elections.length) {
+        const empty = document.createElement('p');
+        empty.className = 'muted';
+        empty.textContent = 'No elections yet';
+        elections.appendChild(empty);
+      }
+      for (const election of data.elections) {
+        const line = document.createElement('p');
+        const endorsements = election.endorsements.map(item =>
+          `${item.candidate} endorses ${item.endorsee}${item.withdrawn ? ' (withdrawn)' : ''}`).join(' · ');
+        const totals = election.totals ? Object.entries(election.totals).map(([name, total]) =>
+          `${name}: ${total}`).join(' · ') : '';
+        line.textContent = [
+          election.extraordinary ? 'Extraordinary election' : `Seat ${election.seat + 1}`,
+          endorsements,
+          election.winner ? `Winner: ${election.winner}` : '',
+          totals
+        ].filter(Boolean).join(' · ');
+        elections.appendChild(line);
+      }
+      byId('winner').textContent = data.result ?
+        `${data.result.winner.toUpperCase()} wins · Device ${data.result.bomb} · Committee ${data.result.committee} · Mandate ${data.result.final}` : '';
+    });
+  </script>
 </body>
 </html>
