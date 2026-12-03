@@ -92,8 +92,12 @@
         data.seats.map(seat => seat.name).join(' · ') : 'No seats elected';
 
       const attempt = data.latest_attempt;
+      const attemptLabel = attempt?.outcome === 'success' ? 'Successful' :
+        attempt?.outcome === 'failure' ? 'Unsuccessful' :
+        attempt?.outcome === 'cancelled' ? 'Cancelled' :
+        ({PENDING: 'Pending', PREPARING: 'Preparing', SELECTED: 'Ready', ACTIVE: 'In progress'}[attempt?.status] || 'Pending');
       byId('ticker').textContent = attempt ?
-        `${(attempt.names || []).join(' + ')} ${attempt.status}${attempt.movement === null ? '' : ` · Movement ${attempt.movement > 0 ? '+' : ''}${attempt.movement}`}${attempt.revealed_cards.map(card => ` · ${card.player} played ${card.card}`).join('')}` :
+        `${attempt.names.join(' + ')} · ${attemptLabel}${attempt.revealed_cards.map(card => ` · ${card.player} played ${card.card}`).join('')}` :
         'No attempt yet';
 
       const elections = byId('elections');

@@ -84,6 +84,12 @@ identities are held in this process's memory. A restart loses the game.
 The host locks the roster and opens selection. Closing selection begins working
 phase 1 and deals one private, role-compatible action card to each player with
 a chosen role. The host opens each of three subcommittee elections in order.
+At selection close, each extra Engineer on the larger team moves the device
+five steps toward the smaller team; each extra Aristocrat moves it three steps.
+The larger team draws Tier I or II cards, and the smaller team draws Tier II or
+III cards. The chance of the outer tier rises with the team gap; at a 1:3
+split or wider, every initial draw uses that tier. Equal teams each draw from
+Tiers I and II with equal probability.
 Eligible Politicians submit public platforms with up to three pledge points:
 Briefing and Ballot Protection cost one point; Technical Commission and Voting
 Authority cost two. The host locks platforms, then voters cast ballots and

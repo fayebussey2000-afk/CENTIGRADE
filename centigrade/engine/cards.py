@@ -52,15 +52,15 @@ SPECS = (
 CATALOG = {spec.code: spec for spec in SPECS}
 
 
-def draw_code(role, minority, rng, *, tier=None):
-    """Draw a role-compatible code, preferring higher tiers for the minority."""
-    pool = [spec for spec in SPECS if spec.role == role and (tier is None or spec.tier == tier)]
+def draw_code(role, minority, rng, *, tier=None, polarization=0.0):
+    """Draw for a role, using the adjacent tiers assigned to that team size."""
+    if tier is None:
+        polarized = rng.random() < max(0.0, min(1.0, polarization))
+        tier = (3 if minority else 1) if polarized else 2
+    pool = [spec for spec in SPECS if spec.role == role and spec.tier == tier]
     if not pool:
         return None
-    weights = [(4 if spec.tier == 3 else 2 if spec.tier == 2 else 1)
-               if minority else (1 if spec.tier == 3 else 2 if spec.tier == 2 else 4)
-               for spec in pool]
-    return rng.choices([spec.code for spec in pool], weights=weights, k=1)[0]
+    return rng.choice([spec.code for spec in pool])
 
 
 def deal(game):
@@ -70,11 +70,16 @@ def deal(game):
     red = sum(p.team == Team.RED for p in game.state.players.values())
     blue = sum(p.team == Team.BLUE for p in game.state.players.values())
     minority = Team.RED if red < blue else Team.BLUE if blue < red else None
+    gap = abs(red - blue)
+    smaller = min(red, blue)
+    # A 1:3 split (or wider) guarantees the outer tier for each side.
+    polarization = min(1.0, gap / (2 * smaller)) if gap and smaller else 1.0 if gap else 0.5
     draws = []
     for player in game.state.players.values():
         if player.role is None:
             continue
-        code = draw_code(player.role, player.team == minority and minority is not None, game.rng)
+        code = draw_code(player.role, player.team == minority and minority is not None,
+                         game.rng, polarization=polarization)
         if code:
             draws.append({"owner": player.id, "code": code})
     game._append("cards_dealt", "system", {"draws": draws})

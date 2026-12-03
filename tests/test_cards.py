@@ -18,6 +18,39 @@ def test_catalog_has_all_supplied_cards_and_tier_one_for_each_role():
         assert draw_code(role, False, random.Random(1), tier=1) in CATALOG
 
 
+def test_team_size_controls_card_tier_without_crossing_role_pools():
+    class FixedRandom:
+        def __init__(self, roll): self.roll = roll
+        def random(self): return self.roll
+        def choice(self, options): return options[0]
+
+    for role in Role:
+        assert CATALOG[draw_code(role, False, FixedRandom(.2), polarization=.25)].tier == 1
+        assert CATALOG[draw_code(role, False, FixedRandom(.3), polarization=.25)].tier == 2
+        assert CATALOG[draw_code(role, True, FixedRandom(.2), polarization=.25)].tier == 3
+        assert CATALOG[draw_code(role, True, FixedRandom(.3), polarization=.25)].tier == 2
+        assert CATALOG[draw_code(role, False, FixedRandom(.2), polarization=.5)].tier == 1
+        assert CATALOG[draw_code(role, False, FixedRandom(.8), polarization=.5)].tier == 2
+
+    game = make_started_game([(Role.POLITICIAN, Team.RED)]
+                             + [(Role.POLITICIAN, Team.BLUE)] * 3)
+    assert CATALOG[next(card.code for card in game.state.cards.values() if card.owner == "p1")].tier == 3
+    assert all(CATALOG[card.code].tier == 1 for card in game.state.cards.values() if card.owner != "p1")
+
+    balanced = Game(rng=random.Random(0))
+    for index in range(20):
+        balanced.add_player(HOST, f"P{index + 1}")
+    balanced.lock_roster(HOST)
+    balanced.begin_game(HOST)
+    for index in range(20):
+        balanced.choose(f"p{index + 1}", Role.ENGINEER,
+                        Team.RED if index < 10 else Team.BLUE)
+    balanced.close_selection(HOST)
+    for team in (Team.RED, Team.BLUE):
+        assert {CATALOG[card.code].tier for card in balanced.state.cards.values()
+                if balanced.state.players[card.owner].team == team} == {1, 2}
+
+
 def test_initial_deal_is_role_compatible_and_private():
     game = Game(rng=random.Random(4))
     for name in ("Ann", "Ben", "Cam"):

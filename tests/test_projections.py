@@ -72,3 +72,20 @@ def test_public_display_names_players_in_most_recent_attempt():
     game.start_attempt("p3", "p4", "ready")
 
     assert public_view(game)["latest_attempt"]["names"] == ["P3", "P4"]
+    assert "movement" not in public_view(game)["latest_attempt"]
+
+
+def test_public_attempt_outcome_reports_success_or_failure_without_direction():
+    game = make_started_game([(Role.ENGINEER, Team.RED), (Role.ENGINEER, Team.BLUE)])
+    for success in (True, False):
+        attempt = game.start_attempt("p1", "p2", "ready")
+        game.accept_attempt("p2", attempt)
+        game.lock_funding("p1", attempt)
+        game.begin_attempt("p1", attempt)
+        game.begin_attempt("p2", attempt)
+        game.finish_attempt(attempt, success)
+        public = public_view(game)["latest_attempt"]
+        assert public["names"] == ["P1", "P2"]
+        assert public["outcome"] == ("success" if success else "failure")
+        assert "movement" not in public
+        assert "goal" not in public

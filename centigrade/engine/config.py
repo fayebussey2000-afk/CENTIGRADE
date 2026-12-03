@@ -6,7 +6,8 @@ class Config:
     committee_seats: int = 3
     influence_supply: int = 100
     influence_per_aristocrat: int = 5
-    bomb_start_factor: float = 0.0
+    bomb_start_engineer_step: float = 5.0
+    bomb_start_aristocrat_step: float = 3.0
     bomb_step: float = 3.0
     bomb_failure_step: float = 1.0
     funding_limit: int = 4

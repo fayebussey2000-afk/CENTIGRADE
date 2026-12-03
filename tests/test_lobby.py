@@ -17,6 +17,16 @@ def test_no_caps():
  g=make_started_game([(Role.ARISTOCRAT,Team.RED)]*20); assert g.state.phase==Phase.OPEN_FLOOR
 def test_start_readiness():
  g=make_started_game([(Role.ENGINEER,Team.RED)]*6+[(Role.ENGINEER,Team.BLUE)]*4)
+ assert g.state.readiness==-10.0
+ g=make_started_game([(Role.ENGINEER,Team.RED)]*3+[(Role.ENGINEER,Team.BLUE)]*5)
+ assert g.state.readiness==10.0
+ g=make_started_game([(Role.ENGINEER,Team.RED)]*4+[(Role.ARISTOCRAT,Team.RED)]*3
+                     +[(Role.ENGINEER,Team.BLUE)]*2+[(Role.ARISTOCRAT,Team.BLUE)])
+ assert g.state.readiness==-16.0
+ g=make_started_game([(Role.POLITICIAN,Team.RED)]*2+[(Role.ENGINEER,Team.RED)]
+                     +[(Role.ENGINEER,Team.BLUE)]*2)
+ assert g.state.readiness==0.0
+ g=make_started_game([(Role.ENGINEER,Team.RED)]*2+[(Role.ENGINEER,Team.BLUE)]*2)
  assert g.state.readiness==0.0
 def test_replay():
  g=make_started_game([(Role.ENGINEER,Team.RED)]*2)

@@ -19,9 +19,10 @@ def public_view(game):
     latest=None
     if attempts:
         a=attempts[-1]
-        names=[s.players[a.a].name,s.players[a.b].name] if getattr(game.config,"name_the_pair",False) else None
-        revealed=[{"card":"Crossed Wires","player":s.players[effect["actor"]].name} for effect in a.effects if effect["code"]=="E08"] if a.status=="DONE" else []
-        latest={"names":names,"status":a.status,"movement":a.movement,"revealed_cards":revealed}
+        names=[s.players[a.a].name,s.players[a.b].name]
+        revealed=[{"card":"Crossed Wires","player":s.players[effect["actor"]].name} for effect in a.effects if effect["code"]=="E08"] if a.status=="DONE" and not a.voided else []
+        outcome=("cancelled" if a.voided else a.outcome.value if a.outcome else None) if a.status=="DONE" else None
+        latest={"names":names,"status":a.status,"outcome":outcome,"revealed_cards":revealed}
     elections=[{"seat":v.seat,"stage":v.stage,"extraordinary":v.extraordinary,"challenged_seat":v.challenged_seat,"platforms":platform_view(s,v),"winner":s.players[v.winner].name if v.winner else None,"totals":{s.players[c].name:n for c,n in v.final_totals.items()} if v.stage=="DONE" else None} for v in s.seat_votes]
     result={"bomb":s.result.bomb.value,"committee":s.result.committee.value,"final":s.result.final.value,"winner":s.result.winner.value,"red_weight":s.result.red_weight,"blue_weight":s.result.blue_weight} if s.result else None
     return {"phase":s.phase.value,"working_phase":s.working_phase,"joined_players":len(s.players),"readiness":s.readiness,"seats":seats,"elections":elections,"latest_attempt":latest,"result":result}

@@ -62,9 +62,20 @@ class Game:
 
     def close_selection(self, host):
         if self.state.phase != Phase.SELECTION: raise RuleError("Not in selection")
-        red = sum(p.team == Team.RED for p in self.state.players.values() if p.team)
-        blue = sum(p.team == Team.BLUE for p in self.state.players.values() if p.team)
-        readiness = -self.config.bomb_start_factor * (red-blue)
+        players = tuple(self.state.players.values())
+        red = sum(p.team == Team.RED for p in players)
+        blue = sum(p.team == Team.BLUE for p in players)
+        readiness = 0.0
+        if red != blue:
+            majority = Team.RED if red > blue else Team.BLUE
+            minority = Team.BLUE if majority == Team.RED else Team.RED
+            engineer_surplus = max(0, sum(p.team == majority and p.role == Role.ENGINEER for p in players)
+                                   - sum(p.team == minority and p.role == Role.ENGINEER for p in players))
+            aristocrat_surplus = max(0, sum(p.team == majority and p.role == Role.ARISTOCRAT for p in players)
+                                     - sum(p.team == minority and p.role == Role.ARISTOCRAT for p in players))
+            movement = (engineer_surplus * self.config.bomb_start_engineer_step
+                        + aristocrat_surplus * self.config.bomb_start_aristocrat_step)
+            readiness = movement if minority == Team.RED else -movement
         self._append("selection_closed", host, {"readiness": readiness})
         _cards.deal(self)
 
