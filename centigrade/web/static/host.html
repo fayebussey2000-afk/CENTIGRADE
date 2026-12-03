@@ -89,12 +89,20 @@ function renderActions(state) {
   if (state.phase === 'locked') button(target, 'Begin selection', 'begin', true);
   if (state.phase === 'selection') button(target, 'Close selection', 'close_selection', true);
   if (state.phase === 'open_floor') {
-    if (openVote) button(target, vote.stage === 'RUNOFF' ? 'Close runoff' : `Close election ${state.seats.length + 1}`, 'close_seat_vote', true);
+    if (openVote) {
+      if (vote.stage === 'CAMPAIGN') button(target, 'Lock platforms', 'lock_platforms', true);
+      else if (vote.stage === 'BALLOT') button(target, 'Lock votes and cards', 'lock_seat_vote', true);
+      else button(target, vote.stage === 'RUNOFF' ? 'Finish runoff' : `Finish election ${state.seats.length + 1}`, 'close_seat_vote', true);
+    }
     else if (eligible && state.seats.length < state.committee_seats && !attemptsOpen) button(target, `Open election ${state.seats.length + 1}`, 'open_seat_vote', true);
     else if (attemptsOpen) add(target, 'span', 'Finish open attempts before the election.', 'muted small');
   }
   if (state.phase === 'final_preparing') {
-    if (openVote) button(target, vote.stage === 'RUNOFF' ? 'Close runoff' : 'Close extraordinary election', 'close_seat_vote', true);
+    if (openVote) {
+      if (vote.stage === 'CAMPAIGN') button(target, 'Lock platforms', 'lock_platforms', true);
+      else if (vote.stage === 'BALLOT') button(target, 'Lock votes and cards', 'lock_seat_vote', true);
+      else button(target, vote.stage === 'RUNOFF' ? 'Finish runoff' : 'Finish extraordinary election', 'close_seat_vote', true);
+    }
     else button(target, 'Open final mandate', 'open_final_vote', true);
   }
   if (state.phase === 'final_vote') button(target, 'Close final mandate', 'close_final_vote', true);
@@ -142,8 +150,9 @@ function renderCommittee(state) {
   const vote = state.seat_votes.at(-1);
   if (vote && vote.stage !== 'DONE') {
     add(target, 'p', vote.extraordinary ? `Extraordinary challenge for Seat ${vote.challenged_seat + 1} · ${title(vote.stage)}` : `Seat ${state.seats.length + 1} · ${title(vote.stage)}`, 'accent-line');
-    for (const [candidate, endorsee] of Object.entries(vote.endorsements || {})) {
-      add(target, 'p', `${playerName(state, candidate)} endorses ${playerName(state, endorsee)}`, 'muted small');
+    for (const [candidate, platform] of Object.entries(vote.platforms || {})) {
+      const details = platform.map(pledge => `${title(pledge.kind)} for ${playerName(state, pledge.recipient)}${pledge.contest ? ` (${pledge.contest === 'final' ? 'final mandate' : `election ${Number(pledge.contest.split(':')[1]) + 1}`})` : ''}`).join(' · ');
+      add(target, 'p', `${playerName(state, candidate)}: ${details || 'No pledges'}`, 'muted small');
     }
     const entries = Object.entries(vote.tally || {}).sort((a, b) => b[1] - a[1]);
     if (!entries.length) add(target, 'p', 'Waiting for ballots.', 'muted');

@@ -144,6 +144,12 @@ select option { color: var(--text); }
 .answer-form { display: flex; gap: 9px; margin-top: 16px; }
 .answer-form input { flex: 1; }
 .candidate-grid, .choice-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.platform-card { flex: 1 1 230px; min-width: 0; padding: 15px; border: 1px solid #4e6b70; border-radius: 12px; background: #193440; }
+.platform-card p { margin: 8px 0; overflow-wrap: anywhere; }
+.platform-card .button { margin-top: 8px; }
+.platform-form { display: grid; gap: 10px; margin-top: 15px; }
+.platform-pledge-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; padding: 12px; border: 1px solid #35505a; border-radius: 10px; background: #102a35; }
+.platform-budget { color: var(--mint); font-weight: 800; margin: 0; }
 .team-choice.red { border-color: #925d5a; }
 .team-choice.blue { border-color: #5c77a8; }
 .offer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid #35505a; }
@@ -208,4 +214,5 @@ main:not(.shell) { max-width: 680px; margin: auto; padding: 16px; }
   .form-grid.compact .button { grid-column: 1 / -1; }
   .answer-form { flex-direction: column; }
   .card-form { grid-template-columns: 1fr; }
+  .platform-pledge-row { grid-template-columns: 1fr; }
 }

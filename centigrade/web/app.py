@@ -119,7 +119,7 @@ def create_app(game,host_key='change-me',secret_key='centigrade',allowed_origins
     @sio.on('vote')
     def vote(data): command(game.cast_vote,sid_pid.get(request.sid),data['candidate'])
     @sio.on('nominate')
-    def nominate(data): command(game.nominate,sid_pid.get(request.sid),data['endorsee'])
+    def nominate(data): command(game.nominate,sid_pid.get(request.sid),data.get('platform',[]))
     @sio.on('committee_vote')
     def committee_vote(data): command(game.cast_committee_vote,sid_pid.get(request.sid),data['team'])
     @sio.on('choose_card')
@@ -151,6 +151,8 @@ def create_app(game,host_key='change-me',secret_key='centigrade',allowed_origins
     host_commands={
         'lock_roster':lambda d:game.lock_roster('host1'),'begin':lambda d:game.begin_game('host1'),
         'close_selection':lambda d:game.close_selection('host1'),'open_seat_vote':lambda d:game.open_seat_vote('host1'),
+        'lock_platforms':lambda d:game.lock_platforms('host1'),
+        'lock_seat_vote':lambda d:game.lock_seat_vote('host1'),
         'close_seat_vote':lambda d:game.close_seat_vote('host1'),
         'open_final_vote':lambda d:game.open_final_vote('host1'),
         'close_final_vote':lambda d:game.close_final_vote('host1')

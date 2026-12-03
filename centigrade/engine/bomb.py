@@ -226,9 +226,13 @@ def resolve_attempt(state, event):
     direction = 1 if at.goal == Goal.READY else -1
     effects = [effect["code"] for effect in _effective_effects(at)]
     if at.outcome == Outcome.SUCCESS:
+        commissions = sum(state.technical_commissions.get(pid, 0) for pid in (at.a, at.b))
         raw_bonus = (sum(at.funding.values()) + effects.count("A02")
-                     + 3 * effects.count("A07") + 3 * effects.count("E07"))
+                     + 3 * effects.count("A07") + 3 * effects.count("E07")
+                     + 2 * commissions)
         bonus = min(state.config.successful_bonus_cap, raw_bonus)
+        state.technical_commissions[at.a] = 0
+        state.technical_commissions[at.b] = 0
         if "E08" in effects:
             movement = -state.config.bomb_failure_step - bonus // 2
         else:

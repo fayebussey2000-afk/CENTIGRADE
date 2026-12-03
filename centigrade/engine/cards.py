@@ -23,22 +23,22 @@ class CardSpec:
 SPECS = (
     CardSpec("A01", "Silent Partner", Role.ARISTOCRAT, 1, "Before a transfer", "Anonymously transfer up to 3 Influence to another player. See the other Aristocrats who gave that player Influence. The gift cannot be transferred again."),
     CardSpec("A02", "Matching Grant", Role.ARISTOCRAT, 1, "Before an engineering attempt", "Give at least 2 Influence to a participating Engineer as funding. On success add 1 step beyond normal funding; no extra failure penalty."),
-    CardSpec("A03", "Campaign Donation", Role.ARISTOCRAT, 1, "Before a committee election", "Give 2 Influence to a candidate's publicly named endorsee. The candidate gains 2 bonus votes this election."),
+    CardSpec("A03", "Campaign Donation", Role.ARISTOCRAT, 1, "During a committee ballot", "Give 2 Influence to a beneficiary named in a candidate's public platform. The candidate gains 2 bonus votes this election."),
     CardSpec("A04", "Underwriter", Role.ARISTOCRAT, 2, "Before an engineering attempt", "Give at least 2 Influence to a participating Engineer as funding. The device does not move on failure; success resolves normally."),
     CardSpec("A05", "Protected Beneficiary", Role.ARISTOCRAT, 2, "Before the final mandate", "Give 1 Influence to another player. Protect their final ballot against reductions and redirections."),
     CardSpec("A06", "Retainer", Role.ARISTOCRAT, 2, "Between contests", "Give 2 Influence to another player. They draw two Tier I cards for their role and keep one."),
     CardSpec("A07", "Moonshot Funding", Role.ARISTOCRAT, 3, "Before an engineering attempt", "Give at least 3 Influence to a participating Engineer. Success adds 3 steps in the declared direction; failure moves 3 steps in the other direction."),
-    CardSpec("A08", "Kingmaker", Role.ARISTOCRAT, 3, "Before a committee election", "Give 3 Influence to a candidate's publicly named endorsee. That candidate gains 6 votes for this election."),
+    CardSpec("A08", "Kingmaker", Role.ARISTOCRAT, 3, "During a committee ballot", "Give 3 Influence to a beneficiary named in a candidate's public platform. That candidate gains 6 votes for this election."),
     CardSpec("A09", "Dynastic Settlement", Role.ARISTOCRAT, 3, "Before the final mandate", "Give 4 Influence to another player. They receive 6 additional votes in the final mandate."),
     CardSpec("P01", "Whip's Call", Role.POLITICIAN, 1, "Before a committee election", "Give another player 2 bonus votes for this election; they choose the candidate."),
     CardSpec("P02", "Ballot Challenge", Role.POLITICIAN, 1, "Before a committee election", "Name a player. Reduce their ballot by 2 votes, preserving at least 1 original vote if positive. Protection blocks this."),
     CardSpec("P03", "Election Audit", Role.POLITICIAN, 1, "After a committee election", "Privately see candidate totals before action-card modifiers; no individual ballots are shown."),
-    CardSpec("P04", "Coalition Ticket", Role.POLITICIAN, 2, "Before a committee election", "A willing candidate withdraws in your favor. If you win, both different endorsements are delivered."),
+    CardSpec("P04", "Coalition Ticket", Role.POLITICIAN, 2, "Before ballots are cast", "A willing candidate withdraws in your favor. If you win, both platforms are delivered; they must benefit different players."),
     CardSpec("P05", "Blackmail Dossier", Role.POLITICIAN, 2, "Before a committee election or final mandate", "Name a player. They discard a card or lose 4 ballot votes, preserving at least 1 original vote if positive."),
     CardSpec("P06", "Returning Officer", Role.POLITICIAN, 2, "Before a committee election", "Protect ballots originally cast for one named candidate against card reductions and redirections."),
     CardSpec("P07", "Ballot Substitution", Role.POLITICIAN, 3, "Before a committee election or final mandate", "Redirect up to 4 votes from one player's ballot, leaving at least 1 with their original choice. Protection blocks this."),
     CardSpec("P08", "Emergency Franchise", Role.POLITICIAN, 3, "Before a committee election or final mandate", "Distribute 6 bonus votes among up to 3 players, at most 3 each. They choose how to vote."),
-    CardSpec("P09", "Extraordinary Election", Role.POLITICIAN, 3, "After Seat 3, before investigation", "Challenge one occupied seat with a willing unelected Politician. One extraordinary election per game."),
+    CardSpec("P09", "Extraordinary Election", Role.POLITICIAN, 3, "After Seat 3, before final mandate", "Challenge one occupied seat with a willing unelected Politician. The challenger submits a platform. One extraordinary election per game."),
     CardSpec("E01", "Extra Time", Role.ENGINEER, 1, "Before your engineering attempt", "Add 25% of the original duration to your attempt's timer."),
     CardSpec("E02", "Alternate Diagnostic", Role.ENGINEER, 1, "After category selection, before timer", "Replace the selected puzzle category with a random different category."),
     CardSpec("E03", "Insulated Circuit", Role.ENGINEER, 1, "Before your engineering attempt", "Ignore Engineer action cards played by anyone outside the working pair."),
@@ -81,7 +81,7 @@ def deal(game):
 
 
 def cards_dealt(state, event):
-    if state.phase not in (Phase.OPEN_FLOOR, Phase.BETWEEN_PHASES):
+    if state.phase not in (Phase.OPEN_FLOOR, Phase.BETWEEN_PHASES, Phase.FINAL_PREPARING):
         raise InvalidEvent
     if any(draw["owner"] not in state.players or draw["code"] not in CATALOG
            or state.players[draw["owner"]].role != CATALOG[draw["code"]].role
@@ -94,6 +94,12 @@ def cards_dealt(state, event):
 
 
 register("cards_dealt", cards_dealt)
+
+
+def award_tier_one(game, owner):
+    role = game.state.players[owner].role
+    code = draw_code(role, False, game.rng, tier=1)
+    game._append("cards_dealt", "system", {"draws": [{"owner": owner, "code": code}]})
 
 
 def offer_choice(game, owner, *, source):

@@ -53,11 +53,11 @@ def run_game(p: SimParams):
         if not eligible or p.players < 2: break
         g.open_seat_vote("host1")
         for candidate in eligible:
-            endorsers=[pid for pid in g.state.players if pid!=candidate]
-            g.nominate(candidate,rng.choice(endorsers))
-        g.begin_seat_vote("host1")
+            g.nominate(candidate,[])
+        g.lock_platforms("host1")
         for pid in g.state.players:
             rng_candidate=rng.choice(eligible); g.cast_vote(pid,rng_candidate)
+        g.lock_seat_vote("host1")
         if g.close_seat_vote("host1") is None:
             tied=g.state.seat_votes[-1].runoff_candidates
             for pid,player in g.state.players.items():

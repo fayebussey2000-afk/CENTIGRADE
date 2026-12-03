@@ -85,7 +85,8 @@ class SeatVote:
     ballots: dict = field(default_factory=dict)
     winner: Optional[str] = None
     stage: str = "CAMPAIGN"
-    endorsements: dict = field(default_factory=dict)
+    platforms: dict = field(default_factory=dict)
+    protected_voters: list = field(default_factory=list)
     weights: dict = field(default_factory=dict)
     runoff_ballots: dict = field(default_factory=dict)
     runoff_candidates: list = field(default_factory=list)
@@ -123,6 +124,8 @@ class GameState:
     card_choices: dict = field(default_factory=dict)
     card_plays: list = field(default_factory=list)
     final_effects: list = field(default_factory=list)
+    technical_commissions: dict = field(default_factory=dict)
+    ballot_protections: dict = field(default_factory=dict)
     pending_blackmail: dict = field(default_factory=dict)
     pending_coalitions: dict = field(default_factory=dict)
     pending_extraordinary: dict = field(default_factory=dict)

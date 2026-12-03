@@ -128,7 +128,7 @@ const amountField = (parent, label, minimum, maximum) => {
 
 function renderCardForm(item, card, state) {
   const code = card.code;
-  const campaign = state.ballot?.stage === 'CAMPAIGN';
+  const campaign = state.ballot?.stage === 'BALLOT';
   const finalPrep = state.phase === 'final_preparing';
   const preparing = state.open_attempts.filter(at => at.status === 'PREPARING');
   const ownPreparing = preparing.filter(at => at.a_id === state.me.id || at.b_id === state.me.id);
@@ -136,14 +136,14 @@ function renderCardForm(item, card, state) {
   const otherPlayers = state.roster.filter(player => player.id !== state.me.id);
   const rosterOptions = state.roster.map(player => [player.id, player.name]);
   const otherOptions = otherPlayers.map(player => [player.id, player.name]);
-  const candidateOptions = (state.ballot?.candidates || []).map(candidate => [candidate.id, `${candidate.name} → ${candidate.endorsee}`]);
+  const candidateOptions = (state.ballot?.candidates || []).map(candidate => [candidate.id, candidate.name]);
   const attemptOptions = attempts => attempts.map(at => [String(at.id), `${at.a} + ${at.b} (#${at.id})`]);
   const fundingCard = ['A02', 'A04', 'A07'].includes(code);
   const ownAttemptCard = ['E01', 'E03', 'E04', 'E07'].includes(code);
   const anyAttemptCard = ['E05', 'E08'].includes(code);
   const electionCard = ['A03', 'A08', 'P01', 'P02', 'P04', 'P06'].includes(code);
   const dualCard = ['P05', 'P07', 'P08'].includes(code);
-  const betweenContests = ['open_floor', 'final_preparing'].includes(state.phase) && !campaign;
+  const betweenContests = ['open_floor', 'final_preparing'].includes(state.phase) && !state.ballot;
   const active = (['A01', 'A06'].includes(code) && betweenContests) ||
     (fundingCard && preparing.length > 0) ||
     (ownAttemptCard && ownPreparing.length > 0) ||
@@ -196,11 +196,32 @@ function renderCardForm(item, card, state) {
     const goal = selectField(form, 'Direction', [['ready', 'Ignition'], ['not_ready', 'Continuity']]);
     payload = () => ({partner: partner.value, goal: goal.value});
   } else if (['A03', 'A08', 'P06'].includes(code)) {
-    const candidate = selectField(form, 'Candidate', candidateOptions);
-    payload = () => ({candidate: candidate.value});
+    const giftCandidates = code === 'P06' ? candidateOptions : state.ballot.candidates
+      .filter(item => item.platform.length).map(item => [item.id, item.name]);
+    if (!giftCandidates.length) { add(form, 'p', 'No candidate has named a platform beneficiary.', 'muted small'); return; }
+    const candidate = selectField(form, 'Candidate', giftCandidates);
+    if (code === 'P06') payload = () => ({candidate: candidate.value});
+    else {
+      const recipient = selectField(form, 'Platform beneficiary', []);
+      const update = () => {
+        recipient.replaceChildren();
+        const selected = state.ballot.candidates.find(item => item.id === candidate.value);
+        for (const id of [...new Set((selected?.platform || []).map(pledge => pledge.recipient))]) {
+          const option = document.createElement('option');
+          option.value = id;
+          option.textContent = state.roster.find(player => player.id === id)?.name || id;
+          recipient.appendChild(option);
+        }
+      };
+      candidate.addEventListener('change', update); update();
+      payload = () => ({candidate: candidate.value, recipient: recipient.value});
+    }
   } else if (code === 'P04') {
-    if (!state.ballot?.my_endorsee) { add(form, 'p', 'Stand for this seat before proposing a coalition.', 'muted small'); return; }
-    const others = candidateOptions.filter(([id]) => id !== state.me.id);
+    if (!state.ballot?.my_platform?.length) { add(form, 'p', 'Stand with at least one pledge before proposing a coalition.', 'muted small'); return; }
+    const myRecipients = new Set(state.ballot.my_platform.map(pledge => pledge.recipient));
+    const others = state.ballot.candidates.filter(candidate => candidate.id !== state.me.id &&
+      candidate.platform.length && candidate.platform.every(pledge => !myRecipients.has(pledge.recipient)))
+      .map(candidate => [candidate.id, candidate.name]);
     if (!others.length) return;
     const candidate = selectField(form, 'Willing candidate', others);
     payload = () => ({candidate: candidate.value});
@@ -558,6 +579,13 @@ function renderAttempt(attempt) {
 }
 
 let lastBallot;
+let platformDraft = [];
+let platformDraftSeat;
+const pledgeCosts = {briefing: 1, protection: 1, commission: 2, authority: 2};
+function pledgeText(pledge) {
+  const contest = pledge.contest === 'final' ? 'final mandate' : pledge.contest ? `election ${Number(pledge.contest.split(':')[1]) + 1}` : '';
+  return `${title(pledge.kind)} → ${pledge.recipient_name || pledge.recipient}${contest ? ` (${contest})` : ''}`;
+}
 function renderBallot(state) {
   $('ballot-panel').hidden = !state.ballot;
   const signature = JSON.stringify(state.ballot);
@@ -568,39 +596,67 @@ function renderBallot(state) {
     `Extraordinary challenge · Seat ${state.ballot.challenged_seat + 1}` :
     `Seat ${state.ballot.seat + 1} · ${title(state.ballot.stage)}`;
   $('ballot-help').textContent = state.ballot.stage === 'CAMPAIGN' ?
-    'Politicians may stand by naming an endorsee. The first ballot locks nominations and pre-election cards.' :
+    'Politicians may submit and edit public platforms. Voting begins after the host locks them.' :
     state.ballot.stage === 'RUNOFF' ? 'Only Politicians vote in this one-vote runoff.' :
-    `Your ballot has ${state.ballot.my_weight} votes before card modifiers. Influence is included automatically and is not spent.`;
+    state.ballot.stage === 'LOCKED' ? 'Votes and action cards are locked. Waiting for the host to finish the election.' :
+    `Your ballot has ${state.ballot.my_weight} votes before card modifiers. The host will lock votes and cards separately.`;
   const candidates = $('candidates');
   candidates.replaceChildren();
   for (const candidate of state.ballot.candidates) {
-    const label = `${candidate.name} endorses ${candidate.endorsee}`;
-    if (state.ballot.stage === 'RUNOFF' && state.me.role !== 'politician') {
-      add(candidates, 'span', label, 'badge');
-    } else {
+    const card = add(candidates, 'article', '', 'platform-card');
+    add(card, 'h3', `${candidate.name}${candidate.withdrawn ? ' (withdrawn)' : ''}${candidate.incumbent ? ' · Previous platform' : ''}`);
+    if (candidate.confirmed) add(card, 'span', 'Benefits confirmed', 'badge');
+    const pledges = candidate.platform.map(pledgeText);
+    if (!pledges.length) add(card, 'p', 'No pledges', 'muted small');
+    else for (const pledge of pledges) add(card, 'p', pledge, 'small');
+    if (state.ballot.stage === 'BALLOT' || (state.ballot.stage === 'RUNOFF' && state.me.role === 'politician')) {
       const selected = state.ballot.my_vote === candidate.id;
-      button(candidates, `${label}${selected ? ' ✓' : ''}`, () => send('vote', {candidate: candidate.id}), selected ? 'button selected' : 'button');
+      button(card, `Vote for ${candidate.name}${selected ? ' ✓' : ''}`, () => send('vote', {candidate: candidate.id}), selected ? 'button selected' : 'button');
     }
   }
   const nomination = $('nomination');
   nomination.replaceChildren();
   if (state.ballot.stage !== 'CAMPAIGN' || !state.ballot.eligible_to_nominate) return;
-  const others = state.roster.filter(player => player.id !== state.me.id);
-  if (!others.length) return;
-  add(nomination, 'p', state.ballot.my_endorsee ? `Currently endorsing ${state.roster.find(player => player.id === state.ballot.my_endorsee)?.name}. You may change this before voting opens.` : 'Stand for this seat by naming an endorsee.', 'muted small');
-  const form = add(nomination, 'form', '', 'form-grid compact');
-  const select = document.createElement('select');
-  select.setAttribute('aria-label', 'Player to endorse');
-  for (const player of others) {
-    const option = document.createElement('option');
-    option.value = player.id; option.textContent = player.name;
-    select.appendChild(option);
+  if (platformDraftSeat !== state.ballot.seat) {
+    platformDraftSeat = state.ballot.seat;
+    platformDraft = state.ballot.my_platform || [];
   }
-  if (state.ballot.my_endorsee) select.value = state.ballot.my_endorsee;
-  form.appendChild(select);
-  const submit = add(form, 'button', 'Stand for seat', 'button primary');
+  add(nomination, 'p', 'Build a public offer. Choose up to three pledges worth at most three points. Unused points are allowed.', 'muted small');
+  const form = add(nomination, 'form', '', 'platform-form');
+  const rows = [];
+  const future = [['final', 'Final mandate']];
+  for (let seat = state.ballot.seat + 1; seat < 3; seat++) future.unshift([`seat:${seat}`, `Election ${seat + 1}`]);
+  for (let i = 0; i < 3; i++) {
+    const row = add(form, 'div', '', 'platform-pledge-row');
+    const saved = platformDraft[i] || {};
+    const kind = selectField(row, `Pledge ${i + 1}`, [['', 'None'], ['briefing', 'Briefing · 1 point'], ['protection', 'Ballot Protection · 1 point'], ['commission', 'Technical Commission · 2 points'], ['authority', 'Voting Authority · 2 points']]);
+    const recipient = selectField(row, 'Recipient', state.roster.map(player => [player.id, player.name]));
+    const contest = selectField(row, 'Protected ballot', future);
+    kind.value = saved.kind || '';
+    recipient.value = saved.recipient || recipient.value;
+    contest.value = saved.contest || contest.value;
+    rows.push({kind, recipient, contest});
+  }
+  const budget = add(form, 'p', '', 'platform-budget');
+  const submit = add(form, 'button', state.ballot.my_platform ? 'Update platform' : 'Stand with platform', 'button primary');
   submit.type = 'submit';
-  form.addEventListener('submit', event => { event.preventDefault(); send('nominate', {endorsee: select.value}); });
+  function refresh() {
+    platformDraft = [];
+    for (const row of rows) {
+      row.recipient.parentElement.hidden = !row.kind.value;
+      row.contest.parentElement.hidden = row.kind.value !== 'protection';
+      if (!row.kind.value) continue;
+      const promise = {kind: row.kind.value, recipient: row.recipient.value};
+      if (promise.kind === 'protection') promise.contest = row.contest.value;
+      platformDraft.push(promise);
+    }
+    const spent = platformDraft.reduce((total, pledge) => total + pledgeCosts[pledge.kind], 0);
+    budget.textContent = `${spent} / 3 pledge points`;
+    submit.disabled = spent > 3 || platformDraft.some(pledge => pledge.kind === 'commission' && state.roster.find(player => player.id === pledge.recipient)?.role !== 'engineer');
+  }
+  for (const row of rows) for (const field of [row.kind, row.recipient, row.contest]) field.addEventListener('change', refresh);
+  refresh();
+  form.addEventListener('submit', event => { event.preventDefault(); send('nominate', {platform: platformDraft}); });
 }
 
 function renderCommitteeVote(state) {

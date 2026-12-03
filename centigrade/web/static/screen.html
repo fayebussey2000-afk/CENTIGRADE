@@ -106,13 +106,18 @@
       }
       for (const election of data.elections) {
         const line = document.createElement('p');
-        const endorsements = election.endorsements.map(item =>
-          `${item.candidate} endorses ${item.endorsee}${item.withdrawn ? ' (withdrawn)' : ''}`).join(' · ');
+        const platforms = election.platforms.map(item => {
+          const pledges = item.platform.map(pledge => {
+            const contest = pledge.contest === 'final' ? 'final mandate' : pledge.contest ? `election ${Number(pledge.contest.split(':')[1]) + 1}` : '';
+            return `${pledge.kind} for ${pledge.recipient_name}${contest ? ` (${contest})` : ''}`;
+          }).join(', ');
+          return `${item.name}: ${pledges || 'no pledges'}${item.withdrawn ? ' (withdrawn)' : ''}${item.incumbent ? ' (previous platform)' : ''}${item.confirmed ? ' (confirmed)' : ''}`;
+        }).join(' · ');
         const totals = election.totals ? Object.entries(election.totals).map(([name, total]) =>
           `${name}: ${total}`).join(' · ') : '';
         line.textContent = [
           election.extraordinary ? 'Extraordinary election' : `Seat ${election.seat + 1}`,
-          endorsements,
+          platforms,
           election.winner ? `Winner: ${election.winner}` : '',
           totals
         ].filter(Boolean).join(' · ');

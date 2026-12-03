@@ -8,9 +8,10 @@ def final_tally(state):
     protected=set()
     for effect in state.final_effects:
         if effect["code"]=="A09": grants[effect["recipient"]]+=6
+        elif effect["code"]=="PLATFORM_VOTES": grants[effect["recipient"]]+=3
         elif effect["code"]=="P08":
             for pid,amount in effect["recipients"].items(): grants[pid]+=amount
-        elif effect["code"]=="A05": protected.add(effect["recipient"])
+        elif effect["code"] in ("A05", "PLATFORM_PROTECT"): protected.add(effect["recipient"])
     for pid,original in state.final_votes.items():
         weight=state.final_weights.get(pid,0)+grants[pid]
         if weight<=0: continue

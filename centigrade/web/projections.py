@@ -1,6 +1,17 @@
 from centigrade.engine.types import Phase
 from centigrade.engine.cards import CATALOG
 
+def platform_view(state, vote):
+    return [{"id":candidate,"name":state.players[candidate].name,
+             "platform":[{**pledge,"recipient_name":state.players[pledge["recipient"]].name} for pledge in promises],
+             "withdrawn":candidate in vote.withdrawn,
+             "incumbent":vote.extraordinary and candidate==vote.holder,
+             "confirmed":vote.stage=="DONE" and ((candidate==vote.winner and
+                 (not vote.extraordinary or candidate==vote.challenger)) or any(
+                 effect["code"]=="P04" and effect["actor"]==vote.winner and
+                 effect["withdrawn"]==candidate for effect in vote.effects))}
+            for candidate,promises in vote.platforms.items()]
+
 def public_view(game):
     s=game.state
     seats=[{"name":s.players[pid].name,"role":s.players[pid].role.value if s.players[pid].role else None} for pid in s.seats]
@@ -11,7 +22,7 @@ def public_view(game):
         names=[s.players[a.a].name,s.players[a.b].name] if getattr(game.config,"name_the_pair",False) else None
         revealed=[{"card":"Crossed Wires","player":s.players[effect["actor"]].name} for effect in a.effects if effect["code"]=="E08"] if a.status=="DONE" else []
         latest={"names":names,"status":a.status,"movement":a.movement,"revealed_cards":revealed}
-    elections=[{"seat":v.seat,"stage":v.stage,"extraordinary":v.extraordinary,"challenged_seat":v.challenged_seat,"endorsements":[{"candidate":s.players[c].name,"endorsee":s.players[e].name,"withdrawn":c in v.withdrawn} for c,e in v.endorsements.items()],"winner":s.players[v.winner].name if v.winner else None,"totals":{s.players[c].name:n for c,n in v.final_totals.items()} if v.stage=="DONE" else None} for v in s.seat_votes]
+    elections=[{"seat":v.seat,"stage":v.stage,"extraordinary":v.extraordinary,"challenged_seat":v.challenged_seat,"platforms":platform_view(s,v),"winner":s.players[v.winner].name if v.winner else None,"totals":{s.players[c].name:n for c,n in v.final_totals.items()} if v.stage=="DONE" else None} for v in s.seat_votes]
     result={"bomb":s.result.bomb.value,"committee":s.result.committee.value,"final":s.result.final.value,"winner":s.result.winner.value,"red_weight":s.result.red_weight,"blue_weight":s.result.blue_weight} if s.result else None
     return {"phase":s.phase.value,"working_phase":s.working_phase,"joined_players":len(s.players),"readiness":s.readiness,"seats":seats,"elections":elections,"latest_attempt":latest,"result":result}
 
@@ -55,9 +66,9 @@ def player_view(game,pid):
     ballot=None
     if s.seat_votes and s.seat_votes[-1].stage != "DONE":
         vote=s.seat_votes[-1]
-        candidates=[p for p in vote.endorsements if p not in vote.withdrawn] if vote.stage!="RUNOFF" else vote.runoff_candidates
-        ballot={"seat":vote.seat,"stage":vote.stage,"extraordinary":vote.extraordinary,"challenged_seat":vote.challenged_seat,"my_vote":(vote.runoff_ballots if vote.stage=="RUNOFF" else vote.ballots).get(pid),"my_weight":1 if vote.stage=="RUNOFF" and me and me.role and me.role.value=="politician" else vote.weights.get(pid) if vote.stage=="BALLOT" else None,"my_endorsee":vote.endorsements.get(pid),"eligible_to_nominate":me.role.value=="politician" and pid not in s.seats and (not vote.extraordinary or pid==vote.challenger) if me and me.role else False,"candidates":[{"id":p,"name":s.players[p].name,"endorsee":s.players[vote.endorsements[p]].name} for p in candidates]}
-    final_bonus=sum(6 for effect in s.final_effects if effect["code"]=="A09" and effect["recipient"]==pid)+sum(effect["recipients"].get(pid,0) for effect in s.final_effects if effect["code"]=="P08")
+        candidates=[p for p in vote.platforms if p not in vote.withdrawn] if vote.stage!="RUNOFF" else vote.runoff_candidates
+        ballot={"seat":vote.seat,"stage":vote.stage,"extraordinary":vote.extraordinary,"challenged_seat":vote.challenged_seat,"my_vote":(vote.runoff_ballots if vote.stage=="RUNOFF" else vote.ballots).get(pid),"my_weight":1 if vote.stage=="RUNOFF" and me and me.role and me.role.value=="politician" else (1+me.influence if me else None) if vote.stage=="BALLOT" else vote.weights.get(pid) if vote.stage=="LOCKED" else None,"my_platform":vote.platforms.get(pid),"eligible_to_nominate":me.role.value=="politician" and pid not in s.seats and (not vote.extraordinary or pid==vote.challenger) if me and me.role else False,"candidates":[entry for entry in platform_view(s,vote) if entry["id"] in candidates]}
+    final_bonus=sum(6 for effect in s.final_effects if effect["code"]=="A09" and effect["recipient"]==pid)+sum(3 for effect in s.final_effects if effect["code"]=="PLATFORM_VOTES" and effect["recipient"]==pid)+sum(effect["recipients"].get(pid,0) for effect in s.final_effects if effect["code"]=="P08")
     return {"phase":s.phase.value,"working_phase":s.working_phase,"me":{"id":pid,"name":me.name if me else None,"role":me.role.value if me and me.role else None,"team":me.team.value if me and me.team else None,"influence":me.influence if me else 0,"transferable_influence":max(0,me.influence-me.funding_committed-me.locked_influence+me.funding_locked_overlap) if me else 0},"cards":cards,"card_choices":card_choices,"blackmail":blackmail,"coalitions":coalitions,"extraordinary_requests":extraordinary_requests,"audits":audits,"intel":intel,"open_attempts":open_attempts,"seats":list(s.seats),"last_election":{"seat":s.seat_votes[-1].seat,"stage":s.seat_votes[-1].stage} if s.seat_votes else None,"offers":offers,"roster":roster,"attempt":attempt,"ballot":ballot,"committee_member":pid in s.seats,"my_committee_vote":s.committee_votes[pid].value if pid in s.committee_votes else None,"final_vote_open":s.phase==Phase.FINAL_VOTE,"my_final_vote":s.final_votes[pid].value if pid in s.final_votes else None,"my_final_weight":s.final_weights.get(pid,0)+final_bonus if s.phase==Phase.FINAL_VOTE else None,"result":public_view(game)["result"]}
 
 def host_view(game):

@@ -54,10 +54,10 @@ def test_only_one_engineer_attempt_can_be_open_at_a_time():
 def test_committee_and_finale():
  g=make_started_game([(Role.POLITICIAN,Team.RED),(Role.POLITICIAN,Team.BLUE),(Role.ARISTOCRAT,Team.RED),(Role.ENGINEER,Team.BLUE)])
  g.offer_influence('p3','p3',1) if False else None
- g.open_seat_vote(HOST); g.nominate('p1','p3'); g.nominate('p2','p4'); g.begin_seat_vote(HOST)
+ g.open_seat_vote(HOST); g.nominate('p1',[]); g.nominate('p2',[]); g.lock_platforms(HOST)
  g.cast_vote('p4','p1'); g.cast_vote('p3','p1')
  assert g.state.players['p3'].influence==5
- w=g.close_seat_vote(HOST); assert w=='p1' and g.state.seats==['p1']
+ g.lock_seat_vote(HOST); w=g.close_seat_vote(HOST); assert w=='p1' and g.state.seats==['p1']
  g.end_open_floor(HOST); assert g.state.phase==Phase.FINAL_PREPARING
  g.open_final_vote(HOST)
  g.cast_committee_vote('p1',Team.RED)

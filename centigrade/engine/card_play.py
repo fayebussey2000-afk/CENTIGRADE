@@ -1,6 +1,7 @@
 """Validated action-card plays. Costs and the card are committed in one event."""
 
 from .cards import CATALOG, offer_choice
+from .committee import platform_recipients
 from .events import register
 from .types import Attempt, Goal, InvalidEvent, Phase, Role, RuleError
 
@@ -45,8 +46,8 @@ def _contest_used(state, actor, contest):
 
 def _campaign(state):
     vote = state.seat_votes[-1] if state.seat_votes else None
-    if state.phase not in (Phase.OPEN_FLOOR, Phase.FINAL_PREPARING) or not vote or vote.stage != "CAMPAIGN":
-        raise RuleError("Card requires a committee campaign")
+    if state.phase not in (Phase.OPEN_FLOOR, Phase.FINAL_PREPARING) or not vote or vote.stage != "BALLOT":
+        raise RuleError("Card requires an open committee ballot")
     return vote
 
 
@@ -112,13 +113,16 @@ def play_card(self, actor, card_id, args):
     elif code in ("A03", "A08"):
         vote = _campaign(state)
         candidate = args.get("candidate")
-        if candidate not in vote.endorsements or candidate in vote.withdrawn:
+        if candidate not in vote.platforms or candidate in vote.withdrawn:
             raise RuleError("Choose a standing candidate")
+        recipient = args.get("recipient")
+        if recipient not in platform_recipients(vote.platforms[candidate]):
+            raise RuleError("Gift a named beneficiary of that candidate's platform")
         amount = 2 if code == "A03" else 3
         if _available(player) < amount:
             raise RuleError("Insufficient transferable Influence")
         data["contest"] = f"seat:{vote.seat}"
-        data["args"] = {"candidate": candidate, "recipient": vote.endorsements[candidate], "amount": amount}
+        data["args"] = {"candidate": candidate, "recipient": recipient, "amount": amount}
     elif code in ("A05", "A09"):
         if state.phase != Phase.FINAL_PREPARING:
             raise RuleError("Card must be played before the final mandate")
@@ -129,7 +133,7 @@ def play_card(self, actor, card_id, args):
         data["contest"] = "final"
         data["args"] = {"recipient": recipient, "amount": amount}
     elif code in ("P01", "P02", "P05", "P06", "P07", "P08"):
-        active_campaign = bool(state.seat_votes and state.seat_votes[-1].stage == "CAMPAIGN")
+        active_campaign = bool(state.seat_votes and state.seat_votes[-1].stage == "BALLOT")
         if code in ("P05", "P07", "P08") and state.phase == Phase.FINAL_PREPARING and not active_campaign:
             vote, contest = None, "final"
         else:
@@ -147,14 +151,14 @@ def play_card(self, actor, card_id, args):
             details["target"] = target
             if code == "P07":
                 destination = args.get("destination")
-                if vote and (destination not in vote.endorsements or destination in vote.withdrawn):
+                if vote and (destination not in vote.platforms or destination in vote.withdrawn):
                     raise RuleError("Choose a standing candidate")
                 if not vote and destination not in ("red", "blue"):
                     raise RuleError("Choose a mandate side")
                 details["destination"] = destination
         elif code == "P06":
             candidate = args.get("candidate")
-            if candidate not in vote.endorsements or candidate in vote.withdrawn:
+            if candidate not in vote.platforms or candidate in vote.withdrawn:
                 raise RuleError("Choose a standing candidate")
             details["candidate"] = candidate
         elif code == "P08":
@@ -170,12 +174,12 @@ def play_card(self, actor, card_id, args):
     elif code == "P04":
         vote = _campaign(state)
         target = args.get("candidate")
-        if (actor not in vote.endorsements or actor in vote.withdrawn
-                or target not in vote.endorsements or target == actor
-                or target in vote.withdrawn):
+        if (actor not in vote.platforms or actor in vote.withdrawn
+                or target not in vote.platforms or target == actor
+                or target in vote.withdrawn or vote.ballots):
             raise RuleError("Choose another standing, willing candidate")
-        if vote.endorsements[actor] == vote.endorsements[target]:
-            raise RuleError("Coalition endorsees must be different")
+        if not (platform_recipients(vote.platforms[actor]) and platform_recipients(vote.platforms[target])) or (platform_recipients(vote.platforms[actor]) & platform_recipients(vote.platforms[target])):
+            raise RuleError("Coalition platforms must benefit different players")
         contest = f"seat:{vote.seat}"
         if _contest_used(state, actor, contest) or any(
             item["owner"] == actor for item in state.pending_coalitions.values()
@@ -283,11 +287,12 @@ def respond_coalition(self, player_id, request_id, accept):
         return
     card = self.state.cards.get(request["card_id"])
     vote = self.state.seat_votes[-1]
-    if (not card or card.spent or vote.stage != "CAMPAIGN"
-            or request["owner"] not in vote.endorsements
-            or player_id not in vote.endorsements
+    if (not card or card.spent or vote.stage != "BALLOT"
+            or request["owner"] not in vote.platforms
+            or player_id not in vote.platforms
             or request["owner"] in vote.withdrawn or player_id in vote.withdrawn
-            or vote.endorsements[request["owner"]] == vote.endorsements[player_id]
+            or vote.ballots
+            or not platform_recipients(vote.platforms[request["owner"]]).isdisjoint(platform_recipients(vote.platforms[player_id]))
             or _contest_used(self.state, request["owner"], request["contest"])):
         raise RuleError("Coalition request is no longer valid")
     self._append("card_played", request["owner"], {
@@ -332,8 +337,8 @@ def card_played(state, event):
             raise InvalidEvent
         if code in ("A03", "A08"):
             vote = state.seat_votes[-1] if state.seat_votes else None
-            if (not vote or vote.stage != "CAMPAIGN"
-                    or vote.endorsements.get(args.get("candidate")) != args["recipient"]
+            if (not vote or vote.stage != "BALLOT"
+                    or args["recipient"] not in platform_recipients(vote.platforms.get(args.get("candidate"), []))
                     or args["candidate"] in vote.withdrawn):
                 raise InvalidEvent
         if code in ("A05", "A09") and state.phase != Phase.FINAL_PREPARING:
@@ -352,7 +357,7 @@ def card_played(state, event):
                     or any(play["code"] == "P09" for play in state.card_plays)):
                 raise InvalidEvent
             holder = state.seats[seat_index]
-            if not any(v.winner == holder and holder in v.endorsements for v in state.seat_votes):
+            if not any(v.winner == holder and holder in v.platforms for v in state.seat_votes):
                 raise InvalidEvent
             if "request_id" in args and args["request_id"] not in state.pending_extraordinary:
                 raise InvalidEvent
@@ -366,7 +371,7 @@ def card_played(state, event):
                 raise InvalidEvent
         else:
             vote = state.seat_votes[-1] if state.seat_votes else None
-            if not vote or vote.stage != "CAMPAIGN" or contest != f"seat:{vote.seat}":
+            if not vote or vote.stage != "BALLOT" or contest != f"seat:{vote.seat}":
                 raise InvalidEvent
             if code == "P04" and args.get("request_id") not in state.pending_coalitions:
                 raise InvalidEvent
@@ -423,7 +428,7 @@ def card_played(state, event):
             new_vote = SeatVote(len(state.seat_votes), False, extraordinary=True,
                                 challenged_seat=seat_index, holder=holder,
                                 challenger=args["challenger"])
-            new_vote.endorsements[holder] = old_vote.endorsements[holder]
+            new_vote.platforms[holder] = old_vote.platforms[holder]
             state.seat_votes.append(new_vote)
             if "request_id" in args:
                 del state.pending_extraordinary[args["request_id"]]
@@ -493,8 +498,8 @@ register("blackmail_answered", blackmail_answered)
 def coalition_requested(state, event):
     data = event.data
     vote = state.seat_votes[-1] if state.seat_votes else None
-    if (not vote or vote.stage != "CAMPAIGN" or data["id"] in state.pending_coalitions
-            or data["target"] not in vote.endorsements or event.actor not in vote.endorsements):
+    if (not vote or vote.stage != "BALLOT" or data["id"] in state.pending_coalitions
+            or data["target"] not in vote.platforms or event.actor not in vote.platforms):
         raise InvalidEvent
     state.pending_coalitions[data["id"]] = {**data, "owner": event.actor}
 

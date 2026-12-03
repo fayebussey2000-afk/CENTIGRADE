@@ -83,12 +83,14 @@ identities are held in this process's memory. A restart loses the game.
 
 The host locks the roster and opens selection. Closing selection begins working
 phase 1 and deals one private, role-compatible action card to each player with
-a chosen role. The host opens and closes each of three subcommittee elections
-in order. Candidates name public endorsees while an election is open; the first
-ballot locks nominations and pre-election cards. The host closes the election
-after voting. Tied leaders go to a Politician-only runoff. The winner's
-endorsee privately chooses one of
-two Tier I cards. A second private action card is dealt after election 2.
+a chosen role. The host opens each of three subcommittee elections in order.
+Eligible Politicians submit public platforms with up to three pledge points:
+Briefing and Ballot Protection cost one point; Technical Commission and Voting
+Authority cost two. The host locks platforms, then voters cast ballots and
+players use election cards, then the host locks votes and cards and finishes the
+election. Tied leaders go to a Politician-only runoff. The winner's promised
+benefits are delivered automatically. A second private action card is dealt
+after election 2.
 
 After election 3, final preparation begins and an Extraordinary Election card
 may still challenge a seat before the host opens the final mandate. Seated
